@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# plugin-validate <plugin dir>: `claude plugin validate --strict`, except that the claude.ai-only warning about files
+# in the plugin's bin/ folder does not fail it (spec: claude-plugin-packaging). This harness never publishes to
+# claude.ai, and Claude Code loads bin/ and puts it on PATH. make verify-plugin runs it for each plugin.
+#
+# A strict failure passes only when the run without --strict passes and the strict output's plugin warning section
+# ("⚠ Found N warning(s):", items "  ❯ ...", until the next heading) lists N items, every one the bin/ warning.
+# Anything else fails, including output this script cannot read. The strict output is printed in every case.
+set -u
+
+dir="${1:?usage: plugin-validate <plugin dir>}"
+
+out="$(claude plugin validate --strict "$dir" 2>&1)"; rc=$?
+printf '%s\n' "$out"
+[ "$rc" -eq 0 ] && exit 0
+
+if ! claude plugin validate "$dir" >/dev/null 2>&1; then
+  echo "[plugin] $dir: fails without --strict too" >&2
+  exit 1
+fi
+
+# The plugin warning section, read byte for byte (LC_ALL=C). Prints "<sections> <declared count> <items> <bin items>".
+# "⚠ Found 1 plugin directory warning:" does not match the heading, so that later section is never read.
+counts="$(printf '%s\n' "$out" | LC_ALL=C awk '
+  BEGIN { bin = "  ❯ bin: claude.ai refuses a plugin with files in its bin/ folder" }
+  /^⚠ Found [0-9]+ warnings?:[[:space:]]*$/ { sections++; declared = $3; inside = 1; next }
+  inside && /^[[:space:]]*$/ { next }
+  inside && index($0, "  ❯ ") == 1 { items++; if (index($0, bin) == 1) bins++; next }
+  inside && /^    / { next }
+  inside { inside = 0 }
+  END { printf "%d %d %d %d\n", sections, declared, items, bins }')"
+read -r sections declared items bins <<EOF
+$counts
+EOF
+
+if [ "${sections:-0}" -eq 1 ] && [ "${items:-0}" -ge 1 ] && [ "$items" -eq "${declared:-0}" ] \
+  && [ "$items" -eq "${bins:-0}" ]; then
+  echo "[plugin] $dir: set aside the claude.ai-only bin/ warning (this harness does not publish to claude.ai)"
+  exit 0
+fi
+echo "[plugin] $dir: --strict found warnings other than the claude.ai bin/ one, or output it could not read" >&2
+exit 1
