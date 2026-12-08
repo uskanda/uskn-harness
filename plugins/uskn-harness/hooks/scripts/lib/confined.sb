@@ -1,11 +1,32 @@
 ;; confined.sb: the rules the hooks run repository code under in a confined environment (openspec:
-;; confined-hook-sandbox, design D7). lib/common.sh passes it as sandbox-exec -f confined.sb [-D SECRETS=<dir>].
-;; It forbids two things and leaves the rest to the OS user's own rights:
-;;   - reading or writing under SECRETS, the marker's secrets directory (no rule when the marker has none)
+;; confined-hook-sandbox, design D7; change tighten-confined-hook-writes, D1 and D2). lib/common.sh passes it as
+;; sandbox-exec -f confined.sb -D ROOT=<repo> -D HOME=<home> -D TMP=<tmpdir> [-D GITDIR=<dir>] [-D SECRETS=<dir>],
+;; every path with symlinks resolved. It forbids three things and leaves the rest to the OS user's own rights:
+;;   - writing anywhere but ROOT, GITDIR (the shared .git of a worktree), TMP and /private/tmp, the caches
+;;     ~/.cache, ~/.npm, ~/Library/Caches, and the devices /dev/null, /dev/tty, /dev/dtracehelper
+;;   - reading or writing under SECRETS, the marker's secrets directory (no rule when the marker has none), even
+;;     inside an allowed place: that rule comes last, so it wins
 ;;   - connecting out, except to localhost (a test server of the verify convention); Unix sockets stay closed
 (version 1)
 (allow default)
 (deny network-outbound)
 (allow network-outbound (remote ip "localhost:*"))
+(deny file-write*)
+(allow file-write*
+    (subpath "/private/tmp")
+    (literal "/dev/null")
+    (literal "/dev/tty")
+    (literal "/dev/dtracehelper"))
+(if (param "ROOT")
+    (allow file-write* (subpath (param "ROOT"))))
+(if (param "GITDIR")
+    (allow file-write* (subpath (param "GITDIR"))))
+(if (param "TMP")
+    (allow file-write* (subpath (param "TMP"))))
+(if (param "HOME")
+    (allow file-write*
+        (subpath (string-append (param "HOME") "/.cache"))
+        (subpath (string-append (param "HOME") "/.npm"))
+        (subpath (string-append (param "HOME") "/Library/Caches"))))
 (if (param "SECRETS")
     (deny file-read* file-write* (subpath (param "SECRETS"))))

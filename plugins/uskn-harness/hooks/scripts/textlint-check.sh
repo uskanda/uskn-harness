@@ -36,17 +36,19 @@ KANA="$(LC_ALL=C grep -oE $'\xe3[\x81\x82\x83].' "$ABS" 2>/dev/null | wc -l)"
 BYTES="$(wc -c < "$ABS" 2>/dev/null || echo 0)"
 [ "$BYTES" -gt 0 ] || exit 0
 [ $((KANA * 100 / BYTES)) -ge "${USKN_TEXTLINT_MIN_JA:-6}" ] || exit 0
-if ! run_prefix; then
+if ! run_prefix "$(dirname "$ABS")"; then
   context "uskn-harness textlint: $ABS was not checked. This is a confined environment, where textlint runs only under the rules of lib/confined.sb, and those need macOS with sandbox-exec ($(host_os) here). Apply the ja-writing rules by reading the document yourself."
   exit 0
 fi
 have textlint || exit 0
-ROOT="$(confined_run git -C "$(dirname "$ABS")" rev-parse --show-toplevel 2>/dev/null || true)"
+# The git that finds the root may write only in the file's directory; textlint, in the root it found.
+ROOT="$(confined_run "$(dirname "$ABS")" git -C "$(dirname "$ABS")" rev-parse --show-toplevel 2>/dev/null || true)"
 CONF="" LOCAL_RC=""
 if [ -n "$ROOT" ]; then
   ROOT="$(realpath_m "$ROOT")"
   for f in "$ROOT"/.textlintrc "$ROOT"/.textlintrc.*; do [ -f "$f" ] && LOCAL_RC="$f"; done
 else ROOT="$(dirname "$ABS")"; fi
+run_prefix "$ROOT" || exit 0
 if [ -z "$LOCAL_RC" ]; then
   CONF="$(harness_dir)/skills/ja-writing/textlintrc.json"; [ -f "$CONF" ] || exit 0
 fi

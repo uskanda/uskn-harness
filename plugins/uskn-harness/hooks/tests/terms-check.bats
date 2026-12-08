@@ -267,7 +267,9 @@ hook_in() { # <cwd> <file>
   input="$(jq -c -n --arg f "$R/docs/ng.md" --arg cwd "$R" '{session_id:"s", cwd:$cwd, tool_name:"Write", tool_input:{file_path:$f}}')"
   run env USKN_HARNESS_OS=Darwin PATH="$BATS_TEST_TMPDIR/sbx:$PATH" "$CSCRIPT" <<<"$input"
   ctx | grep -q "harness.yaml"
-  grep -q "confined.sb git -C .* ls-files" "$SBLOG"
+  RR="$(cd "$R" && pwd -P)"
+  grep -q "confined.sb -D ROOT=$RR/docs -D HOME=[^ ]* -D TMP=[^ ]* -D GITDIR=$RR/.git git -C $RR/docs rev-parse --show-toplevel" "$SBLOG"
+  grep -q "confined.sb -D ROOT=$RR -D HOME=[^ ]* -D TMP=[^ ]* -D GITDIR=$RR/.git git -C $RR ls-files" "$SBLOG"
   run env USKN_HARNESS_OS=Linux "$CSCRIPT" <<<"$input"
   [ "$status" -eq 0 ]; [ -z "$output" ]
 }

@@ -176,6 +176,8 @@ SB
   chmod +x "$BATS_TEST_TMPDIR/sbx/sandbox-exec"
   export HOME="$BATS_TEST_TMPDIR/h"; mkdir -p "$HOME"
 }
+# dvals: the values the rules get for the repository (a pattern: TMP is whatever TMPDIR resolves to)
+dvals() { local rr; rr="$(cd "$R" && pwd -P)"; printf '%s' "-D ROOT=$rr -D HOME=$(cd "$HOME" && pwd -P) -D TMP=[^ ]+ -D GITDIR=$rr/.git"; }
 cstop() { printf '{"session_id":"sid","cwd":"%s","hook_event_name":"Stop","stop_hook_active":false}' "$R" | "$CSCRIPT"; }
 
 @test "confined on macOS: the verify convention and the fingerprint's git run under the rules, with the shared tools on PATH" {
@@ -184,8 +186,8 @@ cstop() { printf '{"session_id":"sid","cwd":"%s","hook_event_name":"Stop","stop_
   USKN_HARNESS_OS=Darwin PATH="$BATS_TEST_TMPDIR/sbx:$PATH" run cstop
   [ "$status" -eq 0 ]; [ -z "$output" ]; [ "$(runs)" -eq 1 ]
   [ -s "$USKN_STATE_DIR/sessions/sid/verified" ]
-  grep -qxF -- "-f $RULES -D SECRETS=$SECRETS bash -c make verify" "$SBLOG"
-  grep -qE -- "^-f $RULES -D SECRETS=$SECRETS git -C .*/repo status" "$SBLOG"
+  grep -qxE -- "-f $RULES $(dvals) -D SECRETS=$SECRETS bash -c make verify" "$SBLOG"
+  grep -qE -- "^-f $RULES $(dvals) -D SECRETS=$SECRETS git -C .*/repo status" "$SBLOG"
   [ "$(cut -d: -f1 "$BATS_TEST_TMPDIR/path.log")" = "$TOOLS/bin" ]
   refute grep -qF "$HOME/.local" "$BATS_TEST_TMPDIR/path.log"
 }
@@ -196,7 +198,7 @@ cstop() { printf '{"session_id":"sid","cwd":"%s","hook_event_name":"Stop","stop_
   USKN_HARNESS_OS=Darwin PATH="$BATS_TEST_TMPDIR/sbx:$PATH" run cstop
   blocked
   echo "$output" | jq -r '.reason' | grep -q "expected 2 got 3"
-  grep -qxF -- "-f $RULES -D SECRETS=$SECRETS bash -c make verify" "$SBLOG"
+  grep -qxE -- "-f $RULES $(dvals) -D SECRETS=$SECRETS bash -c make verify" "$SBLOG"
 }
 
 @test "confined without the rules (not macOS, or no sandbox-exec): verify does not run, a systemMessage says so" {

@@ -48,8 +48,14 @@ fi
 
 # A hook in a confined environment runs git on the repository under the rules (lib/confined.sb): .git/config can
 # name programs. Without the rules it checks nothing. The CLI is run by make verify, already inside them.
+# The git that finds the root may write only in the file's directory; the checks after it, in the root it found.
 RUN_PREFIX=()
-if [ "$MODE" = hook ]; then run_prefix || exit 0; fi
+if [ "$MODE" = hook ]; then
+  D="$(dirname "${FILES[0]}")"
+  run_prefix "$D" || exit 0
+  T="$(confined_run "$D" git -C "$D" rev-parse --show-toplevel 2>/dev/null || true)"
+  run_prefix "${T:-$D}" || exit 0
+fi
 
 ERR="$(mktemp "${TMPDIR:-/tmp}/terms-check.XXXXXX")" || exit 0
 trap 'rm -f "$ERR"' EXIT
