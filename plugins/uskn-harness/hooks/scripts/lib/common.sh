@@ -31,7 +31,7 @@ is_placeholder() {
 # untracked_files <repo-top>: the untracked files, not ignored, NUL-separated, without the placeholders
 untracked_files() {
   local f
-  confined_run git -C "$1" ls-files --others --exclude-standard -z 2>/dev/null | while IFS= read -r -d '' f; do
+  confined_run "$1" git -C "$1" ls-files --others --exclude-standard -z 2>/dev/null | while IFS= read -r -d '' f; do
     is_placeholder "$1" "$f" || printf '%s\0' "$f"
   done
 }
@@ -40,10 +40,10 @@ untracked_files() {
 # In a confined environment git runs under the rules: .git/config can name programs (core.fsmonitor, filters).
 tree_fingerprint() {
   {
-    confined_run git -C "$1" rev-parse HEAD 2>/dev/null || echo none
-    confined_run git -C "$1" status --porcelain --untracked-files=no 2>/dev/null
-    confined_run git -C "$1" diff HEAD 2>/dev/null
-    untracked_files "$1" | (cd "$1" && confined_run xargs -0 git hash-object -- 2>/dev/null) || true
+    confined_run "$1" git -C "$1" rev-parse HEAD 2>/dev/null || echo none
+    confined_run "$1" git -C "$1" status --porcelain --untracked-files=no 2>/dev/null
+    confined_run "$1" git -C "$1" diff HEAD 2>/dev/null
+    untracked_files "$1" | (cd "$1" && confined_run "$1" xargs -0 git hash-object -- 2>/dev/null) || true
   } | sha
 }
 # with_timeout <seconds> <command...>: run an external command under a time cap; exit 124 when the cap was hit.
@@ -125,23 +125,38 @@ hook_path() {
   if [ "$ENV_KIND" = confined ]; then printf '%s' "${ENV_TOOLS:+$ENV_TOOLS/bin:}$PATH"
   else printf '%s' "$HOME/.local/share/mise/shims:$HOME/.local/bin:$PATH"; fi
 }
-# run_prefix: sets RUN_PREFIX, the words to put in front of a command of the repository (a verify convention,
-# textlint, git on the working tree). Admin: none. Confined: sandbox-exec with lib/confined.sb, and SECRETS when the
-# marker names one. Returns 125, with RUN_PREFIX empty, when the rules cannot be used: not macOS, or no sandbox-exec.
+# run_prefix <root>: sets RUN_PREFIX, the words to put in front of a command of the repository at <root> (a verify
+# convention, textlint, git on the working tree). Admin: none. Confined: sandbox-exec with lib/confined.sb and its
+# values (symlinks resolved): ROOT (the root), HOME, TMP (TMPDIR, else /tmp), GITDIR (the shared .git directory, when
+# there is one), and SECRETS when the marker names one. The rules let the command write under ROOT, GITDIR, TMP, and
+# the caches only. GITDIR is found by a git that runs under the rules with ROOT alone: .git/config can name programs.
+# Returns 125, with RUN_PREFIX empty, when the rules cannot be used: not macOS, or no sandbox-exec.
 # Expand it as ${RUN_PREFIX[@]+"${RUN_PREFIX[@]}"} (bash 3.2 with set -u fails on an empty array).
+_RP_ROOT="" _RP_GITDIR=""   # the last root and its GITDIR, so that a run of git calls looks it up once
 run_prefix() {
+  local root base gd
   RUN_PREFIX=()
   environment_load
   [ "$ENV_KIND" = confined ] || return 0
   { [ "$(host_os)" = Darwin ] && have sandbox-exec; } || return 125
-  RUN_PREFIX=(sandbox-exec -f "$(dirname "$(realpath_m "${BASH_SOURCE[0]}")")/confined.sb")
-  [ -z "$ENV_SECRETS" ] || RUN_PREFIX+=(-D "SECRETS=$ENV_SECRETS")
+  root="${1:+$(realpath_m "$1")}"
+  base=(sandbox-exec -f "$(dirname "$(realpath_m "${BASH_SOURCE[0]}")")/confined.sb")
+  [ -z "$root" ] || base+=(-D "ROOT=$root")
+  base+=(-D "HOME=$(realpath_m "$HOME")" -D "TMP=$(realpath_m "${TMPDIR:-/tmp}")")
+  [ -z "$ENV_SECRETS" ] || RUN_PREFIX=(-D "SECRETS=$ENV_SECRETS")
+  if [ -n "$root" ] && [ "$root" != "$_RP_ROOT" ]; then
+    gd="$("${base[@]}" ${RUN_PREFIX[@]+"${RUN_PREFIX[@]}"} git -C "$root" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || gd=""
+    _RP_ROOT="$root" _RP_GITDIR="${gd:+$(realpath_m "$gd")}"
+  fi
+  [ -z "$root" ] || [ -z "$_RP_GITDIR" ] || base+=(-D "GITDIR=$_RP_GITDIR")
+  RUN_PREFIX=("${base[@]}" ${RUN_PREFIX[@]+"${RUN_PREFIX[@]}"})
   return 0
 }
-# confined_run <command...>: run a command of the repository the way the environment requires: directly when admin,
-# under the rules when confined. 125 without running it when the rules cannot be used.
+# confined_run <root> <command...>: run a command of the repository at <root> the way the environment requires:
+# directly when admin, under the rules when confined. 125 without running it when the rules cannot be used.
 confined_run() {
-  run_prefix || return 125
+  run_prefix "$1" || return 125
+  shift
   ${RUN_PREFIX[@]+"${RUN_PREFIX[@]}"} "$@"
 }
 # work_root <cwd>: the git top level of cwd, else cwd (resolved). The checks (verify gate, textlint, terms) work

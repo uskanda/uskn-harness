@@ -9,7 +9,8 @@
 # The run is capped at USKN_VERIFY_TIMEOUT seconds (default 570, inside the hook's 600) through with_timeout, which
 # works without GNU timeout too. A block is {decision, reason} only: the Stop schema has nothing else for it.
 # In a confined environment (the checkout's .uskn-environment) the convention and the fingerprint's git run under
-# lib/confined.sb through sandbox-exec, with only the shared tools added to PATH. Without the rules (not macOS, no
+# lib/confined.sb through sandbox-exec, with only the shared tools added to PATH; they write only in the repository,
+# its shared .git, the temp dirs, and the caches. Without the rules (not macOS, no
 # sandbox-exec) nothing of the repository runs: a systemMessage says the work is not verified, and nothing blocks.
 set -u
 # shellcheck source=lib/common.sh
@@ -41,7 +42,7 @@ if [ -z "$CMD" ] && [ -f "$TOP/package.json" ]; then
   fi
 fi
 [ -n "$CMD" ] || exit 0
-if ! run_prefix; then   # confined, and the rules cannot be used: run nothing of the repository, not even git
+if ! run_prefix "$TOP"; then   # confined, and the rules cannot be used: run nothing of the repository, not even git
   say "uskn-harness verify gate: not verified. This is a confined environment, where \`$CMD\` and git run only under the rules of lib/confined.sb, and those need macOS with sandbox-exec ($(host_os) here). Nothing in $TOP was run; check the work by other means before reporting it as done."
   exit 0
 fi

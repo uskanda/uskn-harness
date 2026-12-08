@@ -244,8 +244,9 @@ ccall() { jq -c -n --arg f "$1" --arg cwd "$R" '{session_id:"s", cwd:$cwd, tool_
   ctx | grep -q "1 problem"
   grep -q "^tools " "$BATS_TEST_TMPDIR/which.log"
   refute grep -q "^home " "$BATS_TEST_TMPDIR/which.log"
-  grep -q "confined.sb textlint --config" "$SBLOG"
-  grep -q "confined.sb git -C $R/docs rev-parse" "$SBLOG"
+  RR="$(cd "$R" && pwd -P)"
+  grep -q "confined.sb -D ROOT=$RR -D HOME=[^ ]* -D TMP=[^ ]* -D GITDIR=$RR/.git textlint --config" "$SBLOG"
+  grep -q "confined.sb -D ROOT=$RR/docs -D HOME=[^ ]* -D TMP=[^ ]* -D GITDIR=$RR/.git git -C $RR/docs rev-parse --show-toplevel" "$SBLOG"
 }
 
 @test "confined without the rules: textlint does not run, additionalContext says the file was not checked" {
