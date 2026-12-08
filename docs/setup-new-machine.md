@@ -210,10 +210,23 @@ checkoutの更新は管理者が行う。閉じた環境のsyncは、`--no-pull`
 閉じた環境のhookは、PATHの先頭に `<tools>/bin` だけを足す。miseのshimsや `~/.local/bin` など、ホームの下の道具は使わない。
 hookは、リポジトリのコードを `sandbox-exec` の規則の中で動かす。規則のファイルは `plugins/uskn-harness/hooks/scripts/lib/confined.sb` である。
 対象は3種類ある。verify gateの検証規約、textlint-checkのtextlint、hookが実行するgitである。
-規則が禁じるのは次の2つで、ほかの操作は閉じた環境のOSのユーザーの権限に任せる。
+規則が禁じるのは次の3つで、ほかの操作は閉じた環境のOSのユーザーの権限に任せる。
 
-- 印の `secrets` の下の読み書き
+- 許した場所の外への書き込み
+- 印の `secrets` の下の読み書き。許した場所の中にあっても禁じる
 - 外への接続。検証のテスト用のサーバーのため、`localhost` への接続は許す。Unixソケットへの接続は許さない
+
+書き込みを許す場所は次のとおりである。hookは、規則を呼ぶときに、リポジトリのルートと共有の `.git` ディレクトリを `-D` で渡す。
+
+| 場所 | 規則に渡す値 |
+|---|---|
+| 検査するリポジトリのルート | `ROOT` |
+| そのリポジトリの共有の `.git` ディレクトリ。リポジトリの外にあるworktreeのため | `GITDIR` |
+| OSのユーザーごとの一時ディレクトリと `/private/tmp` | `TMP` |
+| `~/.cache`、`~/.npm`、`~/Library/Caches` | `HOME` |
+| `/dev/null`、`/dev/tty`、`/dev/dtracehelper` | なし |
+
+検証規約がこれ以外の場所へ書くと、検証は失敗する。たとえば `~/.claude/settings.json` やシェルの設定、LaunchAgentsへは書けない。
 
 規則を使えないとき、hookはコマンドを動かさずに知らせる。verify gateは `systemMessage` で、textlint-checkは `additionalContext` で知らせる。
 Linuxの閉じた環境は対象外である。`sandbox-exec` はmacOSだけにあるので、Linuxのhookはリポジトリのコードを動かさず、doctorは `fail` を出す。
