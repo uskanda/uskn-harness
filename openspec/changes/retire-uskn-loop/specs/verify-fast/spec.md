@@ -8,7 +8,9 @@
 - hookのスクリプト `hooks/scripts/<name>.sh` には `hooks/tests/<name>.bats`
 - hookの共通部品とテストのfixtureには、hookのテストすべて
 - `hooks.json` には `hooks/tests/hooks-json.bats`、プラグインの `bin/` には `hooks/tests/plugin-bin.bats`
-- `bin/uskn-harness` には `bin/tests/uskn-harness.bats`、`Makefile` には `bin/tests/makefile.bats`
+- `bin/uskn-harness` には `bin/tests/uskn-harness.bats`
+- `bin/plugin-validate` には `bin/tests/plugin-validate.bats`
+- `Makefile` には `bin/tests/makefile.bats`
 - `skills/` の下のファイルには `bin/tests/skill-*.bats`、`skills/<name>/SKILL.md` にはあれば `bin/tests/<name>-skill.bats`
 
 関わるテストが無ければ、batsは実行しない。

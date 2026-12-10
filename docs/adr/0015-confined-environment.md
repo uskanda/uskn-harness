@@ -24,7 +24,7 @@ hookが検証規約を走らせるか、textlintがリポジトリの設定を�
 2. ADR-0009の決定1への例外。閉じた環境用の `settings-confined.json` は、`failIfUnavailable: true` と `allowUnsandboxedCommands: false` を持つ。管理者の環境の値は、`settings-admin.json` へ移して今のまま保つ
 3. ADR-0011の決定2への例外。閉じた環境の合成は、`excludedCommands` の11個を持たない。`WebFetch(domain:*)`、`allowAllUnixSockets`、`allowWrite` のmiseとpnpmの置き場も持たない。sandboxの外で動かす道具と接続先は、端末の土台が決める
 4. 閉じた環境のsyncは、端末別設定からsandboxを緩めるキーを外してから重ねる。外したキーのパスは、syncとdoctorが `warn` で報告する。`sandbox-exclude` と `sandbox-allow-host` は、`--list` 以外を終了コード2で拒否する
-5. 閉じた環境のhookは、リポジトリのコードを `sandbox-exec` の規則 `plugins/uskn-harness/hooks/scripts/lib/confined.sb` の中で動かす。対象は、verify gateの検証規約、textlintの実行、hookが実行するgitの3種類である。規則は、印の `secrets` の下の読み書きと、`localhost` 以外への接続を禁じる。hookのPATHには、共有の置き場の `bin/` だけを足す。macOS以外の端末と、`sandbox-exec` の無い端末では、hookはコマンドを動かさずに知らせる
+5. 閉じた環境のhookは、リポジトリのコードを `sandbox-exec` の規則 `plugins/uskn-harness/hooks/scripts/lib/confined.sb` の中で動かす。対象は、verify gateの検証規約、textlintの実行、hookが実行するgitの3種類である。規則は、印の `secrets` の下の読み書きと、`localhost` 以外への接続を禁じる。書き込みは既定で禁じる（変更 `tighten-confined-hook-writes`）。許すのは、検査するリポジトリのルート、共有の `.git` ディレクトリ、一時ディレクトリ、`/dev/null` などの出力先である。ほかに、決まったキャッシュ（`~/.cache`、`~/.npm`、`~/Library/Caches`）も許す。hookのPATHには、共有の置き場の `bin/` だけを足す。macOS以外の端末と、`sandbox-exec` の無い端末では、hookはコマンドを動かさずに知らせる
 6. bash-guardは、「sandboxの中で動く」の知らせを1つのセッションで1回だけ出す。閉じた環境では、`git push`、`gh pr create`、`glab mr create` を拒否する。閉じた環境のセッションはローカルのcommitまでを行い、pushとPRは外側が行う
 
 ## 検討した代替案
@@ -42,7 +42,7 @@ hookが検証規約を走らせるか、textlintがリポジトリの設定を�
 
 - 良い点：管理者の環境の端末では、syncの後のliveの設定が変わらない。分けた設定断片の和が、分ける前の設定断片と同じになる
 - 良い点：閉じた環境のユーザー層の設定は、最低線を緩めない。hookの動かすリポジトリのコードは、秘密の置き場を読めず、外へ接続できない
-- 引き受けるコスト：hookの規則は、Claude Codeのsandboxより弱い。作業ツリーの外への書き込みは禁じず、OSのユーザーの権限に任せる。`localhost` への接続も許す
+- 引き受けるコスト：hookの規則は、Claude Codeのsandboxより弱い。書き込みを許す場所は決まった一覧であり、ホームの下の別のキャッシュ（`~/.gradle` など）へ書く検証規約は失敗する。`localhost` への接続も許す
 - 引き受けるコスト：Linuxの閉じた環境は対象外である。`sandbox-exec` はmacOSだけにあり、非推奨の扱いで将来のmacOSから消えうる
 - 引き受けるコスト：uskn-loopとswitchboardは、閉じた環境で動かない。`CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` があると、`-p` の権限モードがdefaultに戻るため
 - 引き受けるコスト：無人の実行は、`/add-dir` を前提にした拒否で止まる（Q28）

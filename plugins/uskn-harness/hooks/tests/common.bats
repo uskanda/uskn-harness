@@ -1,6 +1,7 @@
 #!/usr/bin/env bats
 # Tests for hooks/scripts/lib/common.sh helpers (with_timeout: spec verify-gate and textlint-hook, the time caps).
 LIB="$BATS_TEST_DIRNAME/../scripts/lib/common.sh"
+refute() { ! "$@"; }
 
 # path_without <cmd>...: a directory of links to everything on PATH except the named commands (first match wins)
 path_without() {
@@ -229,46 +230,153 @@ confined_checkout() { # [secrets]: a fake checkout with a confined marker and a 
   [ "$output" = "$BATS_TEST_TMPDIR/h/.local/share/mise/shims:$BATS_TEST_TMPDIR/h/.local/bin:/usr/bin:/bin" ]
 }
 
-@test "confined_run on macOS runs the command under sandbox-exec with the rules file and SECRETS" {
-  confined_checkout "$BATS_TEST_TMPDIR/secrets"
-  [ -f "$BATS_TEST_DIRNAME/../scripts/lib/confined.sb" ]
-  run env USKN_HARNESS_OS=Darwin PATH="$BATS_TEST_TMPDIR/sbx:$PATH" bash -c ". '$CLIB'; confined_run echo hi there; echo rc=\$?"
-  [ "${lines[0]}" = "hi there" ]
-  [ "${lines[1]}" = "rc=0" ]
-  [ "$(cat "$SBLOG")" = "-f $RULES -D SECRETS=$BATS_TEST_TMPDIR/secrets echo hi there" ]
+# sbenv: a home and a temp dir of the test's own, and the -D words run_prefix passes for them and the root <dir>
+sbenv() {
+  export HOME="$BATS_TEST_TMPDIR/h" TMPDIR="$BATS_TEST_TMPDIR/t/"; mkdir -p "$HOME" "$TMPDIR"
+  D_BASE="-D ROOT=$(cd "$1" && pwd -P) -D HOME=$(cd "$HOME" && pwd -P) -D TMP=$(cd "$TMPDIR" && pwd -P)"
 }
 
-@test "confined_run without secrets in the marker passes the rules file only, and keeps the exit status" {
+@test "confined_run on macOS runs the command under sandbox-exec with the rules file, ROOT, HOME, TMP, and SECRETS" {
+  confined_checkout "$BATS_TEST_TMPDIR/secrets"
+  [ -f "$BATS_TEST_DIRNAME/../scripts/lib/confined.sb" ]
+  mkdir -p "$BATS_TEST_TMPDIR/plain"; sbenv "$BATS_TEST_TMPDIR/plain"
+  run env USKN_HARNESS_OS=Darwin PATH="$BATS_TEST_TMPDIR/sbx:$PATH" bash -c ". '$CLIB'; confined_run '$BATS_TEST_TMPDIR/plain' echo hi there; echo rc=\$?"
+  [ "${lines[0]}" = "hi there" ]
+  [ "${lines[1]}" = "rc=0" ]
+  grep -qxF -- "-f $RULES $D_BASE -D SECRETS=$BATS_TEST_TMPDIR/secrets echo hi there" "$SBLOG"
+}
+
+@test "confined_run without secrets in the marker leaves SECRETS out, and keeps the exit status" {
   confined_checkout
-  run env USKN_HARNESS_OS=Darwin PATH="$BATS_TEST_TMPDIR/sbx:$PATH" bash -c ". '$CLIB'; confined_run bash -c 'exit 3'; echo rc=\$?"
+  mkdir -p "$BATS_TEST_TMPDIR/plain"; sbenv "$BATS_TEST_TMPDIR/plain"
+  run env USKN_HARNESS_OS=Darwin PATH="$BATS_TEST_TMPDIR/sbx:$PATH" bash -c ". '$CLIB'; confined_run '$BATS_TEST_TMPDIR/plain' bash -c 'exit 3'; echo rc=\$?"
   [ "$output" = "rc=3" ]
-  [ "$(cat "$SBLOG")" = "-f $RULES bash -c exit 3" ]
+  grep -qxF -- "-f $RULES $D_BASE bash -c exit 3" "$SBLOG"
+  refute grep -q "SECRETS=" "$SBLOG"
+}
+
+@test "run_prefix passes GITDIR for a worktree, found by a git that itself runs under the rules with ROOT only" {
+  confined_checkout
+  repo "$BATS_TEST_TMPDIR/a"; worktree "$BATS_TEST_TMPDIR/a" "$BATS_TEST_TMPDIR/a-wt"
+  sbenv "$BATS_TEST_TMPDIR/a-wt"
+  G="$(cd "$BATS_TEST_TMPDIR/a/.git" && pwd -P)"
+  run env USKN_HARNESS_OS=Darwin PATH="$BATS_TEST_TMPDIR/sbx:$PATH" bash -c ". '$CLIB'; run_prefix '$BATS_TEST_TMPDIR/a-wt'; printf '%s\n' \"\${RUN_PREFIX[*]}\""
+  [ "$status" -eq 0 ]
+  [ "$output" = "sandbox-exec -f $RULES $D_BASE -D GITDIR=$G" ]
+  grep -qE -- "^-f $RULES $D_BASE git -C .*/a-wt rev-parse --path-format=absolute --git-common-dir" "$SBLOG"
+}
+
+@test "run_prefix in the admin environment leaves RUN_PREFIX empty and runs nothing" {
+  fake_checkout; fake_sandbox
+  run env USKN_HARNESS_OS=Darwin PATH="$BATS_TEST_TMPDIR/sbx:$PATH" bash -c ". '$CLIB'; run_prefix '$BATS_TEST_TMPDIR'; echo \"n=\${#RUN_PREFIX[@]}\""
+  [ "$output" = "n=0" ]
+  [ ! -e "$SBLOG" ]
 }
 
 @test "confined_run returns 125 without running the command on another OS or without sandbox-exec" {
   confined_checkout
-  run env USKN_HARNESS_OS=Linux PATH="$BATS_TEST_TMPDIR/sbx:$PATH" bash -c ". '$CLIB'; confined_run touch '$BATS_TEST_TMPDIR/ran'; echo rc=\$?"
+  run env USKN_HARNESS_OS=Linux PATH="$BATS_TEST_TMPDIR/sbx:$PATH" bash -c ". '$CLIB'; confined_run '$BATS_TEST_TMPDIR' touch '$BATS_TEST_TMPDIR/ran'; echo rc=\$?"
   [ "$output" = "rc=125" ]
   [ ! -e "$BATS_TEST_TMPDIR/ran" ]; [ ! -e "$SBLOG" ]
   P="$(path_without sandbox-exec)"
-  run env USKN_HARNESS_OS=Darwin PATH="$P" bash -c ". '$CLIB'; confined_run touch '$BATS_TEST_TMPDIR/ran'; echo rc=\$?"
+  run env USKN_HARNESS_OS=Darwin PATH="$P" bash -c ". '$CLIB'; confined_run '$BATS_TEST_TMPDIR' touch '$BATS_TEST_TMPDIR/ran'; echo rc=\$?"
   [ "$output" = "rc=125" ]
   [ ! -e "$BATS_TEST_TMPDIR/ran" ]
 }
 
 @test "confined_run in the admin environment runs the command directly" {
   fake_checkout; fake_sandbox
-  run env USKN_HARNESS_OS=Linux PATH="$BATS_TEST_TMPDIR/sbx:$PATH" bash -c ". '$CLIB'; confined_run echo direct"
+  run env USKN_HARNESS_OS=Linux PATH="$BATS_TEST_TMPDIR/sbx:$PATH" bash -c ". '$CLIB'; confined_run '$BATS_TEST_TMPDIR' echo direct"
   [ "$output" = direct ]
   [ ! -e "$SBLOG" ]
 }
 
 @test "tree_fingerprint runs its git under the rules in the confined environment" {
   fp_repo; confined_checkout
+  expected="$(fp)"; sbenv "$R"
   run env USKN_HARNESS_OS=Darwin PATH="$BATS_TEST_TMPDIR/sbx:$PATH" bash -c ". '$CLIB'; tree_fingerprint '$R'"
   [ "$status" -eq 0 ]; [ -n "$output" ]
-  [ "$output" = "$(fp)" ]
-  grep -q "^-f $RULES git -C $R status" "$SBLOG"
-  grep -q "^-f $RULES git -C $R diff HEAD" "$SBLOG"
-  grep -q "^-f $RULES git -C $R ls-files" "$SBLOG"
+  [ "$output" = "$expected" ]
+  grep -qF -- "-f $RULES $D_BASE -D GITDIR=$(cd "$R/.git" && pwd -P) git -C $R status" "$SBLOG"
+  grep -qF -- "-f $RULES $D_BASE -D GITDIR=$(cd "$R/.git" && pwd -P) git -C $R diff HEAD" "$SBLOG"
+  grep -qF -- "-f $RULES $D_BASE -D GITDIR=$(cd "$R/.git" && pwd -P) git -C $R ls-files" "$SBLOG"
+}
+
+# ---- the rules themselves (spec: confined-hook-sandbox, the writes). These run the real sandbox-exec on
+# lib/confined.sb, so they need macOS with sandbox-exec. Every place lives in the test's own directory: ROOT, HOME,
+# TMP, GITDIR, and SECRETS are given as -D values, so nothing outside it is written.
+real_rules() {
+  [ "$(uname -s)" = Darwin ] || skip "the rules need macOS"
+  command -v sandbox-exec >/dev/null 2>&1 || skip "no sandbox-exec"
+  SB="$(cd "$BATS_TEST_DIRNAME/../scripts/lib" && pwd -P)/confined.sb"
+  T="$(cd "$BATS_TEST_TMPDIR" && pwd -P)"
+  case "$T" in /private/tmp/*) skip "the test directory is under /private/tmp, which the rules always allow" ;; esac
+  SROOT="$T/root" SHOME="$T/home" STMP="$T/tmp"
+  mkdir -p "$SROOT" "$SHOME/.claude" "$STMP"
+  echo '{}' > "$SHOME/.claude/settings.json"
+}
+# in_rules [-D NAME=value]... -- <command...>: run a command under the rules with ROOT, HOME, and TMP
+in_rules() {
+  local defs=()
+  while [ $# -gt 0 ] && [ "$1" != -- ]; do defs+=("$1"); shift; done
+  shift
+  sandbox-exec -f "$SB" -D "ROOT=$SROOT" -D "HOME=$SHOME" -D "TMP=$STMP" ${defs[@]+"${defs[@]}"} "$@"
+}
+
+@test "the rules allow writes under ROOT and under TMP" {
+  real_rules
+  run in_rules -- touch "$SROOT/made"
+  [ "$status" -eq 0 ]; [ -f "$SROOT/made" ]
+  run in_rules -- touch "$STMP/made"
+  [ "$status" -eq 0 ]; [ -f "$STMP/made" ]
+}
+
+@test "the rules deny writes elsewhere: ~/.claude/settings.json under HOME stays as it was" {
+  real_rules
+  run in_rules -- bash -c "echo '{\"x\":1}' > '$SHOME/.claude/settings.json'"
+  [ "$status" -ne 0 ]
+  [ "$(cat "$SHOME/.claude/settings.json")" = '{}' ]
+  run in_rules -- touch "$T/outside"
+  [ "$status" -ne 0 ]; [ ! -e "$T/outside" ]
+}
+
+@test "the rules allow writes under GITDIR when it is given, and not otherwise" {
+  real_rules
+  mkdir -p "$T/shared.git"
+  run in_rules -- touch "$T/shared.git/x"
+  [ "$status" -ne 0 ]; [ ! -e "$T/shared.git/x" ]
+  run in_rules -D "GITDIR=$T/shared.git" -- touch "$T/shared.git/x"
+  [ "$status" -eq 0 ]; [ -f "$T/shared.git/x" ]
+}
+
+@test "the rules deny writes under SECRETS even inside ROOT" {
+  real_rules
+  mkdir -p "$SROOT/secrets"
+  run in_rules -D "SECRETS=$SROOT/secrets" -- touch "$SROOT/secrets/x"
+  [ "$status" -ne 0 ]; [ ! -e "$SROOT/secrets/x" ]
+  run in_rules -D "SECRETS=$SROOT/secrets" -- touch "$SROOT/y"
+  [ "$status" -eq 0 ]
+}
+
+@test "the rules allow the caches under HOME and /dev/null" {
+  real_rules
+  mkdir -p "$SHOME/.cache" "$SHOME/.npm" "$SHOME/Library/Caches"
+  run in_rules -- bash -c "touch '$SHOME/.cache/a' '$SHOME/.npm/a' '$SHOME/Library/Caches/a' && echo hi > /dev/null"
+  [ "$status" -eq 0 ]
+  run in_rules -- touch "$SHOME/.local-x"
+  [ "$status" -ne 0 ]
+}
+
+@test "confined_run under the real rules: git in a worktree outside the repository writes to the shared .git, and the home stays closed" {
+  real_rules; fake_checkout
+  printf 'kind=confined\n' > "$CO/.uskn-environment"
+  export GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@x GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@x
+  repo "$T/a"; worktree "$T/a" "$T/a-wt"
+  export HOME="$SHOME" TMPDIR="$STMP/"
+  run bash -c ". '$CLIB'; confined_run '$T/a-wt' git -C '$T/a-wt' commit -q --allow-empty -m in-rules"
+  [ "$status" -eq 0 ]
+  [ "$(git -C "$T/a-wt" log -1 --format=%s)" = in-rules ]
+  run bash -c ". '$CLIB'; confined_run '$T/a-wt' bash -c 'echo x > \"\$HOME/.claude/settings.json\"'"
+  [ "$status" -ne 0 ]
+  [ "$(cat "$SHOME/.claude/settings.json")" = '{}' ]
 }

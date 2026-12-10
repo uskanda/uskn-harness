@@ -105,7 +105,7 @@ verify-skills:
 verify-plugin:
 	@if command -v claude >/dev/null && [ -d plugins/uskn-harness ]; then \
 	  for p in plugins/*/; do [ -f "$$p.claude-plugin/plugin.json" ] || continue; \
-	    echo "[plugin] claude plugin validate --strict $$p"; claude plugin validate --strict "$$p" || exit 1; done; \
+	    echo "[plugin] claude plugin validate --strict $$p"; bin/plugin-validate "$$p" || exit 1; done; \
 	else $(call skip,[plugin] skipped (claude cli or plugin dir missing)); fi
 
 verify-textlint:
@@ -170,6 +170,7 @@ FAST_BATS     = $(sort $(wildcard $(filter %.bats,$(CHANGED)) \
   $(if $(filter plugins/uskn-harness/hooks/hooks.json,$(CHANGED)),$(HOOK_TESTS)/hooks-json.bats) \
   $(if $(filter plugins/uskn-harness/bin/%,$(CHANGED)),$(HOOK_TESTS)/plugin-bin.bats) \
   $(if $(filter bin/uskn-harness,$(CHANGED)),bin/tests/uskn-harness.bats) \
+  $(if $(filter bin/plugin-validate,$(CHANGED)),bin/tests/plugin-validate.bats) \
   $(if $(filter Makefile,$(CHANGED)),bin/tests/makefile.bats) \
   $(if $(filter skills/%,$(CHANGED)),bin/tests/skill-*.bats) \
   $(patsubst skills/%/SKILL.md,bin/tests/%-skill.bats,$(filter skills/%/SKILL.md,$(CHANGED)))))
