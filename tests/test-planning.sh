@@ -1,0 +1,165 @@
+#!/bin/sh
+# The decision table, the planning folders, and the /spec and /ok skills.
+# shellcheck source=tests/lib.sh
+. "$(dirname "$0")/lib.sh"
+
+# plan_repo DIR: a repository with an AGENTS.md holding INV-01, a test named 足し算が合う, and an empty plans/.
+plan_repo() {
+  git init -q "$1"
+  mkdir -p "$1/tests" "$1/plans/done"
+  printf '%s\n' '## Hard constraints' '- INV-01: rule.' '## Tests' >"$1/AGENTS.md"
+  printf '%s\n' 'it "足し算が合う" add' >"$1/tests/test-calc.sh"
+}
+
+# write_table FILE VERDICT ROW...: a decision table preceded by VERDICT (no verdict line when it is empty).
+write_table() {
+  _file=$1
+  _verdict=$2
+  shift 2
+  mkdir -p "$(dirname "$_file")"
+  {
+    echo "# 計画"
+    echo
+    [ -n "$_verdict" ] && { echo "$_verdict"; echo; }
+    echo "| 番号 | 決定 | 推奨 | 段 | 参照 |"
+    echo "|---|---|---|---|---|"
+    printf '%s\n' "$@"
+  } >"$_file"
+}
+
+VERDICT="判定：小さな変更。決定が2つで、戻せない影響が無い"
+
+check_table() {
+  sh "$ROOT/scripts/check-decisions.sh" "$@"
+}
+
+check_plans() {
+  sh "$ROOT/scripts/check-plans.sh" "$1"
+}
+
+verdict_required() {
+  d=$(scratch)
+  write_table "$d/t.md" "$VERDICT" "| Q1 | 置き場 | A | 経緯 |  |"
+  check_table "$d/t.md"
+  write_table "$d/t.md" "" "| Q1 | 置き場 | A | 経緯 |  |"
+  fails check_table "$d/t.md"
+  write_table "$d/t.md" "判定 小さな変更" "| Q1 | 置き場 | A | 経緯 |  |"
+  fails check_table "$d/t.md"
+}
+
+tier_closed() {
+  d=$(scratch)
+  write_table "$d/t.md" "$VERDICT" "| Q1 | 置き場 | A | 方針 |  |"
+  fails check_table "$d/t.md"
+  write_table "$d/t.md" "$VERDICT" "| Q1 | 置き場 | A | 経緯 |  |" "| Q2 | 名前 | B |  |  |"
+  fails check_table "$d/t.md"
+}
+
+history_needs_no_ref() {
+  d=$(scratch)
+  write_table "$d/t.md" "$VERDICT" "| Q1 | 置き場 | A | 経緯 |  |" "| Q2 | 名前 | B | 経緯 | |"
+  check_table "$d/t.md"
+}
+
+behavior_needs_ref() {
+  d=$(scratch)
+  write_table "$d/t.md" "$VERDICT" "| Q1 | 置き場 | A | 振る舞い | 足し算が合う |"
+  check_table "$d/t.md"
+  write_table "$d/t.md" "$VERDICT" "| Q1 | 置き場 | A | 振る舞い |  |"
+  fails check_table "$d/t.md"
+}
+
+invariant_ref_form() {
+  d=$(scratch)
+  write_table "$d/t.md" "$VERDICT" "| Q1 | 置き場 | A | 不変条件 | INV-01 |"
+  check_table "$d/t.md"
+  write_table "$d/t.md" "$VERDICT" "| Q1 | 置き場 | A | 不変条件 | 足し算が合う |"
+  fails check_table "$d/t.md"
+  write_table "$d/t.md" "$VERDICT" "| Q1 | 置き場 | A | 不変条件 |  |"
+  fails check_table "$d/t.md"
+}
+
+done_behavior_test_exists() {
+  d=$(scratch)
+  plan_repo "$d"
+  write_table "$d/plans/done/a/decisions.md" "$VERDICT" "| Q1 | 置き場 | A | 振る舞い | 足し算が合う |"
+  check_plans "$d"
+  write_table "$d/plans/done/a/decisions.md" "$VERDICT" "| Q1 | 置き場 | A | 振る舞い | 引き算が合う |"
+  fails check_plans "$d"
+}
+
+done_invariant_exists() {
+  d=$(scratch)
+  plan_repo "$d"
+  write_table "$d/plans/done/a/decisions.md" "$VERDICT" "| Q1 | 置き場 | A | 不変条件 | INV-01 |"
+  check_plans "$d"
+  write_table "$d/plans/done/a/decisions.md" "$VERDICT" "| Q1 | 置き場 | A | 不変条件 | INV-02 |"
+  fails check_plans "$d"
+}
+
+open_plan_needs_no_test() {
+  d=$(scratch)
+  plan_repo "$d"
+  write_table "$d/plans/a/decisions.md" "$VERDICT" \
+    "| Q1 | 置き場 | A | 振る舞い | 引き算が合う |" "| Q2 | 名前 | B | 不変条件 | INV-02 |"
+  check_plans "$d"
+}
+
+plan_folder_needs_table() {
+  d=$(scratch)
+  plan_repo "$d"
+  check_plans "$d"
+  mkdir -p "$d/plans/a"
+  echo "覚え書き" >"$d/plans/a/notes.md"
+  fails check_plans "$d"
+  rm -r "$d/plans/a"
+  mkdir -p "$d/plans/done/b"
+  echo "覚え書き" >"$d/plans/done/b/notes.md"
+  fails check_plans "$d"
+}
+
+own_convention_skips() {
+  d=$(scratch)
+  plan_repo "$d"
+  mkdir -p "$d/plans/a" "$d/plans/done/b"
+  write_table "$d/plans/done/b/decisions.md" "" "| Q1 | 置き場 | A | 方針 |  |"
+  echo "Planning convention: OpenSpec" >>"$d/AGENTS.md"
+  check_plans "$d"
+}
+
+# frontmatter FILE KEY: print the value of KEY in the YAML front matter of FILE.
+frontmatter() {
+  awk -v k="$2" '
+    NR == 1 { if ($0 != "---") exit; next }
+    $0 == "---" { exit }
+    index($0, k ":") == 1 { v = substr($0, length(k) + 2); gsub(/^[ \t]+|[ \t]+$/, "", v); print v; exit }
+  ' "$1"
+}
+
+ok_not_model_invocable() {
+  test "$(frontmatter "$ROOT/skills/ok/SKILL.md" disable-model-invocation)" = true
+}
+
+skills_exist() {
+  for s in spec ok; do
+    f="$ROOT/skills/$s/SKILL.md"
+    test -f "$f"
+    test "$(frontmatter "$f" name)" = "$s"
+    test -n "$(frontmatter "$f" description)"
+    test "$(wc -l <"$f")" -le 500
+  done
+}
+
+it "決定の表の前に 判定： で始まる行が無いとき、検査が失敗する" verdict_required
+it "段が 不変条件、振る舞い、経緯 のどれでもない行があるとき、検査が失敗する" tier_closed
+it "段が 経緯 の行は、参照が空でも合格になる" history_needs_no_ref
+it "段が 振る舞い の行の参照が空のとき、検査が失敗する" behavior_needs_ref
+it "段が 不変条件 の行の参照が INV-xx の形でないとき、検査が失敗する" invariant_ref_form
+it "終わった計画の表で、振る舞い の行の参照するテストが実在しないとき、検査が失敗する" done_behavior_test_exists
+it "終わった計画の表で、不変条件 の行の参照する番号が AGENTS.md に無いとき、検査が失敗する" done_invariant_exists
+it "進行中の計画の表では、参照するテストがまだ無くても合格になる" open_plan_needs_no_test
+it "plans/ の直下か plans/done/ の直下の計画のフォルダーに決定の表が無いとき、検査が失敗する" plan_folder_needs_table
+it "AGENTS.md に Planning convention: の行があるリポジトリでは、plans/ の検査は何も確かめずに合格する" own_convention_skips
+it "/ok のスキルは、モデルからは呼び出せない設定になっている" ok_not_model_invocable
+it "/spec のスキルと /ok のスキルがある" skills_exist
+finish

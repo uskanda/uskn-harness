@@ -33,7 +33,7 @@
 | 2 検証とテスト | pre-pushのhookと `.claude/settings.json` のひな形、それをこのリポジトリに置いたもの、`Invariant-Change:` の行の検査、テストが変更を捕まえていることの確認、テストの復元、結果の記録、振る舞いの一覧 | 「不変条件」「検証とテスト」 | INV-07、INV-13 | `tests-02-verify.md` |
 | 3 計画と記録 | 決定の表の検査、`/spec` と `/ok` のスキル | 「計画と記録」「プラグイン」 | なし | `tests-03-planning.md` |
 | 4 sandboxの段階 | `dev` と `untrusted` の設定、`untrusted` の起動、設定のひな形に足すmainへのpushを止める仕組み | 「sandboxの段階」 | INV-08、INV-09 | `tests-04-sandbox.md` |
-| 5 配布 | プラグインとmarketplace、残りのスキル、`install`、`init`、`doctor`、文章の検査 | 「製品リポジトリに求めること」「配布」 | INV-06、INV-10、INV-11 | `tests-05-distribution.md` |
+| 5 配布 | プラグインとmarketplace、残りのスキル、`install`、`init`、`doctor`、文章の検査、`/spec --grill` の面談を版を固定した外部の `grilling` の参照に差し替える（段階3では手順をスキルに短く書いた） | 「製品リポジトリに求めること」「配布」 | INV-06、INV-10、INV-11 | `tests-05-distribution.md` |
 | 6 計測と自己改善 | 部品台帳、評価、改善のループ | 「計測と自己改善」 | INV-12 | `tests-06-measurement.md` |
 
 段階5の後に、所有者がこのブランチをmainにする。段階6は、その後に始める。
