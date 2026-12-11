@@ -16,9 +16,12 @@ needs the owner's approval and a commit trailer `Invariant-Change: INV-xx`.
 - INV-03: `make verify` is the verify convention: it runs every check, and CI runs the same target.
 - INV-04: Everything fetched from outside, CI actions included, is pinned in one file: a 40-character commit SHA, or a version with a checksum, each with the date it was last checked.
 - INV-05: Scripts and tests run on Linux and on macOS, on what each system ships plus the pinned tools.
+- INV-06: The harness requires three things of a product repository: `AGENTS.md`, `README.md`, and a `verify` target. Everything else is opt-in.
 - INV-07: The pre-push hook, here and in the template for product repositories, runs the verify convention; the settings beside it deny an agent's `git push --no-verify`.
 - INV-08: Writes stay inside the project root, the temp directory, and the directories a person added for this session (`/add-dir`). No settings the harness ships grant more. Otherwise work reaches another repository as a pull request or a handoff document.
 - INV-09: Only a person loosens a limit. No settings the harness ships let the agent edit settings, permissions, or sandbox configuration, or run `uskn-harness install` or `uskn-harness init`.
+- INV-10: The user layer carries conveniences only: the plugin ships skills and no hooks. Whatever a repository needs to pass `make verify` or to stop a bad push lives in that repository.
+- INV-11: `uskn-harness install` and `uskn-harness init` show each change before writing and leave files they do not manage as they are; `install --adopt` backs such a file up before taking it over.
 - INV-13: The outcomes log holds a timestamp, a check name, a kind from a closed list, and a count: no prose, paths, or commands.
 
 ## Tests
