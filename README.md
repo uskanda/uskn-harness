@@ -248,7 +248,8 @@ Linuxでは、sandboxの中から開発サーバーのポートを開けない�
 スキルはどれも、名前と説明を持ち、500行以内にする。
 GitHubのcommit、push、PRには、Claude Codeの標準のコマンドを使う。
 面談のスキルは、外部の `mattpocock/skills` の `grilling` を、版を固定して参照する。
-このリポジトリがmarketplaceを兼ねる。利用者は `stable` の参照を追う。
+プラグインは `plugin/` に置く。このリポジトリがmarketplaceを兼ねる。
+利用者は `claude plugin marketplace add uskanda/uskn-harness#stable` で、`stable` の参照を追う。
 
 ### `uskn-harness` のコマンド
 
@@ -262,12 +263,22 @@ GitHubのcommit、push、PRには、Claude Codeの標準のコマンドを使う
 - `--adopt` を付けると、衝突したファイルを退避してから管理下に置き、退避先を出力する。
 - 共通の指示は `~/.claude/CLAUDE.md` に置き、2,000バイト以内に保つ。
 
+| 置くもの | 置き場 |
+|---|---|
+| `dev` の設定 | `~/.claude/settings.json` |
+| `untrusted` の設定 | `~/.claude/uskn-harness/untrusted/settings.json` |
+| 共通の指示 | `~/.claude/CLAUDE.md` |
+| 外部のスキル | `~/.claude/skills/<名前>/` |
+| スキルが使う道具 | `~/.claude/uskn-harness/tools/` |
+
+管理の印は、`install` が書いたファイルのパスの一覧 `~/.claude/uskn-harness/managed` である。
+
 `init` は、製品リポジトリに、選ばれたものを置く。
 
 - 置く前に、無人の実行を使うか、mainにブランチ保護があるか、検査を使うかを尋ねる。
 - 書く前に、置くものの一覧を示す。
 - 既にあるファイルは上書きしない。
-- 検査を置いたときは、`make verify` に足す行を出力する。
+- 検査の写しは `scripts/harness/` に置く。検査を置いたときは、`make verify` に足す行を出力する。
 - そのcloneで、pre-pushのhookを有効にする。
 
 `doctor` は、ユーザー層と、今いるリポジトリを診断する。ファイルは書かない。問題が無ければ、何も出力せずに終了コード0を返す。
@@ -283,6 +294,7 @@ GitHubのcommit、push、PRには、Claude Codeの標準のコマンドを使う
 ### 固定する版
 
 外部のスキル、道具、CIが使う外部の部品は、`versions.txt` に版を固定して並べる。各項目は、確かめた日付を持つ。
+npmで入れる道具は、`tools/<名前>/` のロックファイルが各パッケージを完全性のハッシュで固定し、`versions.txt` がロックファイルを固定する。
 `make setup` は、その版の道具を入れる。CI、クラウドのセッション、手元の端末が、同じ `make setup` を使う。
 `install` がユーザー層に入れる道具と外部のスキルも、その版だけにする。
 
