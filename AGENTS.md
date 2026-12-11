@@ -14,6 +14,14 @@ owner's approval and a commit trailer `Invariant-Change: INV-xx`.
 - INV-04: Everything fetched from outside is pinned: a 40-character commit SHA, or a version with a checksum.
 - INV-05: Scripts and tests run on Linux and on macOS with the system `bash` and tools.
 - INV-06: A product repository is required to carry three things only: `AGENTS.md`, `README.md`, and a `verify` target.
+- INV-07: The pre-push hook runs the verify convention, and the repository settings deny an agent's `git push --no-verify`.
+
+## Tests
+
+Write the test first and commit it red, alone, before the change that makes it pass. `make verify` checks the
+result, not the order: each changed behavior has a test that fails on the base tree and passes on the changed tree.
+A change with no such test states why in a `Test-Exempt: <kind>: <reason>` trailer. Editing a test after its red
+commit needs the owner's approval and a `Test-Amend: <reason>` trailer; ask before adding one.
 
 ## Records
 
