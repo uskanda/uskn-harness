@@ -38,7 +38,7 @@ openspec new change "<name>"
 openspec instructions grilling --change "<name>" --json   # template + resolvedOutputPath
 ```
 
-Write `grilling.md` from the interview that actually happened: one table row per question asked (the decision, the option chosen, `round N Qn`), the items deliberately deferred, and the state line with today's date. Never invent rows; if the interview showed there was nothing to decide, say so in the table with the questions that established it.
+Write `grilling.md` from the interview that actually happened: one table row per question asked (the decision, the option chosen, its `Qn`; numbers run serially across rounds, so round 2 continues where round 1 stopped), the items deliberately deferred, and the state line with today's date. Never invent rows; if the interview showed there was nothing to decide, say so in the table with the questions that established it.
 
 ### 4. Generate the remaining artifacts
 

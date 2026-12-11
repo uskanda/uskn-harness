@@ -421,6 +421,10 @@ npm_specs() {
   head -1 "$REPO/templates/user/CLAUDE.md" | grep -q "managed by uskn-harness"
 }
 
+@test "templates/user/CLAUDE.md says grilling question numbers continue across rounds" {
+  grep -i 'grilling' "$REPO/templates/user/CLAUDE.md" | grep -qF 'across rounds'
+}
+
 @test "templates/user/CLAUDE.md has one line on the sandbox's placeholders" {
   [ "$(grep -c 'placeholder' "$REPO/templates/user/CLAUDE.md")" -eq 1 ]
   grep 'placeholder' "$REPO/templates/user/CLAUDE.md" | grep -qF '.claude/agents'
