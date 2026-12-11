@@ -19,6 +19,8 @@ owner's approval and a commit trailer `Invariant-Change: INV-xx`.
 - INV-09: Only a person loosens a limit. No tier lets the agent edit settings, permissions, or sandbox configuration.
 - INV-10: The user layer carries conveniences only. Whatever a repository needs to pass `make verify` or to stop a bad push lives in that repository.
 - INV-11: The installer writes user-layer files only when a person runs it, shows each change before writing, and leaves files it does not manage as they are.
+- INV-12: Self-improvement arrives as a draft pull request with its evidence. The one automatic change is moving `stable` to a commit that passed the evals.
+- INV-13: The outcomes log holds counts and kinds only: no prose, paths, or commands.
 
 ## Tests
 
