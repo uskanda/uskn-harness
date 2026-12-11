@@ -1,0 +1,29 @@
+#!/bin/sh
+# uskn-harness: commands a person runs from a clone of this repository.
+#   untrusted [claude arguments...]  start Claude Code in the `untrusted` sandbox tier
+set -eu
+root=$(cd "$(dirname "$0")/.." && pwd)
+
+usage() {
+  echo "usage: uskn-harness untrusted [claude arguments...]" >&2
+  exit 2
+}
+
+untrusted() {
+  # Credentials stay out of the session: tokens the scrub keeps, and the scrub for the rest.
+  unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN GITLAB_TOKEN
+  CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1
+  export CLAUDE_CODE_SUBPROCESS_ENV_SCRUB
+  # No user layer (settings, hooks, plugins), and safe mode keeps skills and CLAUDE.md files out.
+  # The tier's settings come by --settings, which also makes its sandbox admin-required.
+  exec claude --safe-mode --setting-sources "$SOURCES" --settings "$root/tiers/untrusted/settings.json" "$@"
+}
+
+SOURCES=project,local
+[ $# -ge 1 ] || usage
+cmd=$1
+shift
+case $cmd in
+  untrusted) untrusted "$@" ;;
+  *) usage ;;
+esac
