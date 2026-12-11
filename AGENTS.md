@@ -17,6 +17,8 @@ owner's approval and a commit trailer `Invariant-Change: INV-xx`.
 - INV-07: The pre-push hook runs the verify convention, and the repository settings deny an agent's `git push --no-verify`.
 - INV-08: Writes stay inside the project root and the directories a person added for this session (`/add-dir`). Otherwise work reaches another repository as a pull request or a handoff document.
 - INV-09: Only a person loosens a limit. No tier lets the agent edit settings, permissions, or sandbox configuration.
+- INV-10: The user layer carries conveniences only. Whatever a repository needs to pass `make verify` or to stop a bad push lives in that repository.
+- INV-11: The installer writes user-layer files only when a person runs it, shows each change before writing, and leaves files it does not manage as they are.
 
 ## Tests
 
