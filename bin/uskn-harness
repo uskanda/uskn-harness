@@ -1,12 +1,281 @@
 #!/bin/sh
 # uskn-harness: commands a person runs from a clone of this repository.
-#   untrusted [claude arguments...]  start Claude Code in the `untrusted` sandbox tier
+#   install [--dry-run] [--adopt]   put the user layer's settings, instructions, external skills, and tools in place
+#   init [--unattended yes|no] [--protected yes|no] [--checks yes|no]
+#                                   put the chosen templates and checks in the product repository here
+#   doctor                          report what is missing or stale in the user layer and the repository here
+#   untrusted [claude arguments...] start Claude Code in the `untrusted` sandbox tier
+# USKN_HARNESS_VERSIONS names another version list (for tests); the default is the clone's versions.txt.
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
+list=${USKN_HARNESS_VERSIONS:-$root/versions.txt}
+claude_dir="$HOME/.claude"
+state="$claude_dir/uskn-harness"
+
+# The files that make the five checks a product repository can copy (README「製品リポジトリに求めること」).
+CHECK_FILES="harness-lib.sh check-invariants.sh check-invariant-change.sh check-change.sh record-outcome.sh
+behaviors.sh check-decisions.sh check-plans.sh"
 
 usage() {
-  echo "usage: uskn-harness untrusted [claude arguments...]" >&2
+  echo "usage: uskn-harness install [--dry-run] [--adopt]" >&2
+  echo "       uskn-harness init [--unattended yes|no] [--protected yes|no] [--checks yes|no]" >&2
+  echo "       uskn-harness doctor" >&2
+  echo "       uskn-harness untrusted [claude arguments...]" >&2
   exit 2
+}
+
+new_work() {
+  work=$(mktemp -d "${TMPDIR:-/tmp}/uskn-harness.XXXXXX")
+  trap 'rm -rf "$work"' EXIT INT TERM
+}
+
+# put SRC REL: stage SRC as the user-layer file REL.
+put() {
+  mkdir -p "$(dirname "$work/stage/$2")"
+  cp "$1" "$work/stage/$2"
+}
+
+# stage_settings: the files install places that come from this clone.
+stage_settings() {
+  put "$root/tiers/dev/settings.json" settings.json
+  put "$root/tiers/untrusted/settings.json" uskn-harness/untrusted/settings.json
+  put "$root/templates/user/instructions.md" CLAUDE.md
+}
+
+# stage_skills: each external skill of the version list, fetched at its pinned commit.
+stage_skills() {
+  awk '$1 == "skill" { print $2, $3, $7 }' "$list" >"$work/skills"
+  while read -r name sha url; do
+    repo=${url%%#*}
+    path=${url#*#}
+    [ "$path" = "$url" ] && path=.
+    d="$work/fetch/$name"
+    git init -q "$d"
+    if ! git -C "$d" fetch -q --depth 1 "$repo" "$sha" 2>/dev/null; then
+      git -C "$d" fetch -q "$repo" '+refs/*:refs/remotes/src/*'
+    fi
+    git -C "$d" -c advice.detachedHead=false checkout -q "$sha"
+    test -f "$d/$path/SKILL.md" || { echo "install: $name has no SKILL.md at $path" >&2; exit 1; }
+    mkdir -p "$work/stage/skills/$name"
+    (cd "$d/$path" && tar -cf - --exclude .git .) | (cd "$work/stage/skills/$name" && tar -xf -)
+  done <"$work/skills"
+}
+
+# The version-list lines install acts on, as recorded in the user layer.
+pinned_lines() {
+  awk '$1 == "skill" || $1 == "user-tool" || $1 == "user-npm"' "$list" | sort
+}
+
+is_managed() {
+  [ -f "$state/managed" ] && grep -qxF -- "$1" "$state/managed"
+}
+
+install() {
+  dry=no adopt=no
+  for a in "$@"; do
+    case $a in
+      --dry-run) dry=yes ;;
+      --adopt) adopt=yes ;;
+      *) usage ;;
+    esac
+  done
+  new_work
+  stage_settings
+  stage_skills
+
+  : >"$work/changes"
+  conflicts=0
+  (cd "$work/stage" && find . -type f | sed 's|^\./||' | sort) >"$work/files"
+  while read -r rel; do
+    target="$claude_dir/$rel"
+    if [ ! -e "$target" ]; then
+      diff -u -L /dev/null -L "b/$rel" /dev/null "$work/stage/$rel" || true
+      echo "new $rel" >>"$work/changes"
+    elif cmp -s "$target" "$work/stage/$rel"; then
+      continue
+    elif is_managed "$rel"; then
+      diff -u -L "a/$rel" -L "b/$rel" "$target" "$work/stage/$rel" || true
+      echo "update $rel" >>"$work/changes"
+    elif [ "$adopt" = yes ]; then
+      diff -u -L "a/$rel" -L "b/$rel" "$target" "$work/stage/$rel" || true
+      echo "adopt $rel" >>"$work/changes"
+    else
+      echo "conflict: $rel is not managed by uskn-harness; left as is (install --adopt backs it up and takes it over)"
+      conflicts=$((conflicts + 1))
+    fi
+  done <"$work/files"
+
+  if [ "$dry" = yes ]; then
+    sh "$root/scripts/setup.sh" "$list" "$state/tools" user --dry-run
+    [ "$conflicts" -eq 0 ]
+    return
+  fi
+
+  while read -r how rel; do
+    target="$claude_dir/$rel"
+    if [ "$how" = adopt ]; then
+      backup="$target.backup-$(date +%Y%m%d%H%M%S)"
+      cp -p "$target" "$backup"
+      echo "backed up: $rel -> $backup"
+    fi
+    mkdir -p "$(dirname "$target")" "$state"
+    cp "$work/stage/$rel" "$target"
+    is_managed "$rel" || echo "$rel" >>"$state/managed"
+    echo "installed: $rel"
+  done <"$work/changes"
+
+  sh "$root/scripts/setup.sh" "$list" "$state/tools" user
+  pinned_lines >"$work/installed"
+  if ! cmp -s "$work/installed" "$state/installed" 2>/dev/null; then
+    mkdir -p "$state"
+    cp "$work/installed" "$state/installed"
+  fi
+  [ "$conflicts" -eq 0 ]
+}
+
+# ask QUESTION: read yes or no from the person.
+ask() {
+  while :; do
+    printf '%s [y/n] ' "$1" >&2
+    read -r _answer || { echo "init: no answer" >&2; exit 2; }
+    case $_answer in
+      y | Y | yes) echo yes; return ;;
+      n | N | no) echo no; return ;;
+    esac
+  done
+}
+
+yes_no() {
+  case $1 in yes | no) echo "$1" ;; *) usage ;; esac
+}
+
+init() {
+  unattended='' protected='' checks=''
+  while [ $# -gt 0 ]; do
+    [ $# -ge 2 ] || usage
+    case $1 in
+      --unattended) unattended=$(yes_no "$2") ;;
+      --protected) protected=$(yes_no "$2") ;;
+      --checks) checks=$(yes_no "$2") ;;
+      *) usage ;;
+    esac
+    shift 2
+  done
+  top=$(git rev-parse --show-toplevel)
+  [ -n "$unattended" ] || unattended=$(ask "Will this repository use unattended runs (claude -p, cloud sessions)?")
+  if [ "$unattended" = yes ] && [ -z "$protected" ]; then
+    protected=$(ask "Does main have branch protection?")
+  fi
+  [ -n "$checks" ] || checks=$(ask "Copy the harness's checks into this repository?")
+
+  new_work
+  : >"$work/items"
+  if [ "$unattended" = yes ]; then
+    echo "$root/templates/product/.githooks/pre-push .githooks/pre-push" >>"$work/items"
+    if [ "$protected" = yes ]; then
+      t="$root/templates/product"
+    else
+      t="$root/templates/product-unprotected"
+    fi
+    (cd "$t" && find .claude -type f | sort) | while read -r rel; do
+      echo "$t/$rel $rel"
+    done >>"$work/items"
+  fi
+  if [ "$checks" = yes ]; then
+    for f in $CHECK_FILES; do
+      echo "$root/scripts/$f scripts/harness/$f" >>"$work/items"
+    done
+  fi
+
+  if [ ! -s "$work/items" ]; then
+    echo "init: nothing to place"
+  else
+    echo "init: will place:"
+    while read -r src rel; do
+      if [ -e "$top/$rel" ]; then
+        echo "  $rel (exists, left as is)"
+      else
+        echo "  $rel"
+      fi
+    done <"$work/items"
+    while read -r src rel; do
+      [ -e "$top/$rel" ] && continue
+      mkdir -p "$(dirname "$top/$rel")"
+      cp "$src" "$top/$rel"
+      [ -x "$src" ] && chmod +x "$top/$rel"
+      echo "placed: $rel"
+    done <"$work/items"
+  fi
+
+  if [ -f "$top/.githooks/pre-push" ]; then
+    git -C "$top" config core.hooksPath .githooks
+    echo "init: enabled the pre-push hook in this clone"
+  fi
+  if [ "$checks" = yes ]; then
+    tab=$(printf '\t')
+    cat <<EOF
+# Add to the Makefile, then run make verify:
+.PHONY: check-invariants check-invariant-change check-change check-plans behaviors
+verify: check-invariants check-invariant-change check-change check-plans
+check-invariants:
+${tab}sh scripts/harness/check-invariants.sh AGENTS.md tests
+check-invariant-change:
+${tab}sh scripts/harness/check-invariant-change.sh .
+check-change:
+${tab}sh scripts/harness/check-change.sh .
+check-plans:
+${tab}sh scripts/harness/check-plans.sh .
+behaviors:
+${tab}@sh scripts/harness/behaviors.sh AGENTS.md tests
+EOF
+  fi
+}
+
+doctor() {
+  [ $# -eq 0 ] || usage
+  status=0
+  report() {
+    echo "doctor: $1"
+    status=1
+  }
+  top=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
+
+  # The three things a product repository must have (INV-06).
+  [ -f "$top/AGENTS.md" ] || report "AGENTS.md is missing"
+  [ -f "$top/README.md" ] || report "README.md is missing"
+  if ! cat "$top/Makefile" "$top/makefile" "$top/GNUmakefile" 2>/dev/null | grep -q '^verify[[:space:]]*:'; then
+    report "make verify is missing: the Makefile has no verify target"
+  fi
+
+  # What init placed, against this clone's templates and checks.
+  if [ -f "$top/.githooks/pre-push" ]; then
+    cmp -s "$top/.githooks/pre-push" "$root/templates/product/.githooks/pre-push" ||
+      report "stale: .githooks/pre-push differs from the template; compare it with uskn-harness's"
+    [ "$(git -C "$top" config core.hooksPath 2>/dev/null || true)" = .githooks ] ||
+      report "the pre-push hook is not enabled in this clone (run: git config core.hooksPath .githooks)"
+  fi
+  for f in $CHECK_FILES; do
+    if [ -f "$top/scripts/harness/$f" ] && ! cmp -s "$top/scripts/harness/$f" "$root/scripts/$f"; then
+      report "stale: scripts/harness/$f differs from uskn-harness's"
+    fi
+  done
+
+  # The user layer, against what install places now.
+  new_work
+  stage_settings
+  (cd "$work/stage" && find . -type f | sed 's|^\./||' | sort) | while read -r rel; do
+    cmp -s "$claude_dir/$rel" "$work/stage/$rel" ||
+      echo "doctor: user layer: ~/.claude/$rel differs from what uskn-harness install places"
+  done >"$work/user"
+  if [ -s "$work/user" ]; then
+    cat "$work/user"
+    status=1
+  fi
+  pinned_lines >"$work/pinned"
+  if [ "$(cat "$work/pinned")" != "$(cat "$state/installed" 2>/dev/null || true)" ]; then
+    report "user layer: the installed skills or tools differ from versions.txt (run uskn-harness install)"
+  fi
+  return "$status"
 }
 
 untrusted() {
@@ -26,6 +295,9 @@ SOURCES=
 cmd=$1
 shift
 case $cmd in
+  install) install "$@" ;;
+  init) init "$@" ;;
+  doctor) doctor "$@" ;;
   untrusted) untrusted "$@" ;;
   *) usage ;;
 esac
