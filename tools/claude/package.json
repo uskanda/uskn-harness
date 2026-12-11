@@ -1,0 +1,8 @@
+{
+  "name": "uskn-harness-claude",
+  "private": true,
+  "description": "Claude Code, for `claude plugin validate` in the tests; versions.txt pins the lockfile beside this file.",
+  "dependencies": {
+    "@anthropic-ai/claude-code": "2.1.341"
+  }
+}

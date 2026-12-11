@@ -1,0 +1,9 @@
+{
+  "name": "uskn-harness-textlint",
+  "private": true,
+  "description": "textlint and its rules, pinned by the lockfile beside this file; versions.txt pins the lockfile.",
+  "dependencies": {
+    "textlint": "16.1.4",
+    "textlint-rule-preset-ja-technical-writing": "12.1.0"
+  }
+}
