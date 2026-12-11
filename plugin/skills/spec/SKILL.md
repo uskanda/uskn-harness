@@ -61,7 +61,14 @@ Then stop and wait for `/ok`. Do not start building before it.
 
 ## Interview
 
-With `--grill`, ask the owner questions before writing the table, in rounds of a few at a time. Number the
-questions `Q1`, `Q2`, ... continuously across rounds; never restart the numbering. Give your recommendation with
-each question. Ask only what is the owner's to decide. When the answers settle the decisions, write the table as
-above, with the decided content in 推奨.
+With `--grill`, interview the owner before writing the table. Use the `grilling` skill: the external skill from
+`mattpocock/skills`, which `uskn-harness install` puts in the user layer at the commit pinned in the harness's
+`versions.txt`. If it is not available, say so and ask the owner to run `uskn-harness install`; do not interview
+from memory.
+
+While following it, keep these rules of this harness:
+
+- Number the questions `Q1`, `Q2`, ... continuously across rounds; never restart the numbering. The table's rows
+  keep the numbers the questions had.
+- Ask only what is the owner's to decide (see "Before the table"), each with your recommendation.
+- When the answers settle the decisions, write the table as above, with the decided content in 推奨.

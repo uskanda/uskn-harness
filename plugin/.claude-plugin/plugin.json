@@ -1,0 +1,8 @@
+{
+  "name": "uskn-harness",
+  "description": "Skills of the owner's harness for agentic coding: planning with /spec and /ok, writing rules, TDD, UI guidelines, and GitLab merge requests.",
+  "author": {
+    "name": "uskanda"
+  },
+  "repository": "https://github.com/uskanda/uskn-harness"
+}

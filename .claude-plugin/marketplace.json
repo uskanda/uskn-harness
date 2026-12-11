@@ -1,0 +1,14 @@
+{
+  "name": "uskn-harness",
+  "description": "The owner's harness for agentic coding, as one plugin of skills.",
+  "owner": {
+    "name": "uskanda"
+  },
+  "plugins": [
+    {
+      "name": "uskn-harness",
+      "source": "./plugin",
+      "description": "Planning with /spec and /ok, writing rules, TDD, UI guidelines, and GitLab merge requests."
+    }
+  ]
+}
