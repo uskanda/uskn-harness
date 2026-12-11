@@ -137,12 +137,12 @@ frontmatter() {
 }
 
 ok_not_model_invocable() {
-  test "$(frontmatter "$ROOT/skills/ok/SKILL.md" disable-model-invocation)" = true
+  test "$(frontmatter "$ROOT/plugin/skills/ok/SKILL.md" disable-model-invocation)" = true
 }
 
 skills_exist() {
   for s in spec ok; do
-    f="$ROOT/skills/$s/SKILL.md"
+    f="$ROOT/plugin/skills/$s/SKILL.md"
     test -f "$f"
     test "$(frontmatter "$f" name)" = "$s"
     test -n "$(frontmatter "$f" description)"
