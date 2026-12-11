@@ -1,0 +1,35 @@
+# Names of v1 parts and v1-only terms. One per line; matched as a whole word, case-insensitive.
+# The v2 spec set must not contain them (decisions.md, Q7). Add a name when a v1 term slips into a draft.
+v1
+bash-guard
+write-guard
+grilling-guard
+verify-gate
+no-grilling
+archive-push
+spec-pr
+uskn-loop
+uskn-diff-check
+uskn-archive-check
+uskn-environment
+uskn-notify
+terms-check
+textlint-check
+session-baseline
+repo-context
+install-shared
+onboard-check
+sandbox-exclude
+sandbox-allow-host
+nessun-dorma
+switchboard
+trellis
+confined
+skills-dir
+managed clone
+main specs
+delta spec
+opsx
+proposal-2026
+閉じた環境
+参照点
