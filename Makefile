@@ -4,8 +4,7 @@
 SHELL := /bin/sh
 export PATH := $(CURDIR)/.tools/bin:$(PATH)
 
-CHECKS := check-invariants check-invariant-change check-versions check-adr check-assumptions check-shell check-tests \
-	check-change
+CHECKS := check-invariants check-invariant-change check-versions check-adr check-assumptions check-shell check-tests check-change
 
 # Each check records a failure of the verify convention in the outcomes log before it fails.
 FAIL = || { sh scripts/record-outcome.sh verify verify-fail 1; exit 1; }
