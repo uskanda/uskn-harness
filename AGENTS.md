@@ -3,24 +3,19 @@
 A thin harness for agentic coding across the owner's products. Each part is a hypothesis about what the model
 cannot do alone; a part whose effect can no longer be measured is retired.
 
+This file holds the rules for working in this repository. What the harness does, and what it asks of product
+repositories, is in `README.md`.
+
 ## Hard constraints
 
-Invariants. Each has a test tagged with its number; `make verify` runs them. Changing or removing one needs the
-owner's approval and a commit trailer `Invariant-Change: INV-xx`.
+Invariants. Each has a test that carries its number; `make verify` runs them. Adding, changing, or removing one
+needs the owner's approval and a commit trailer `Invariant-Change: INV-xx`.
 
 - INV-01: `AGENTS.md` is the only instruction file. The repository tracks no `CLAUDE.md`.
-- INV-02: Every invariant here has a test tagged `inv:INV-xx`, every such tag names an invariant here, and there are at most 30.
+- INV-02: Every invariant here has a test that carries its number, every test carrying a number names an invariant here, and there are at most 30.
 - INV-03: `make verify` is the verify convention: it runs every check, and CI runs the same target.
-- INV-04: Everything fetched from outside is pinned: a 40-character commit SHA, or a version with a checksum.
-- INV-05: Scripts and tests run on Linux and on macOS with the system `bash` and tools.
-- INV-06: A product repository is required to carry three things only: `AGENTS.md`, `README.md`, and a `verify` target.
-- INV-07: The pre-push hook runs the verify convention, and the repository settings deny an agent's `git push --no-verify`.
-- INV-08: Writes stay inside the project root and the directories a person added for this session (`/add-dir`). Otherwise work reaches another repository as a pull request or a handoff document.
-- INV-09: Only a person loosens a limit. No tier lets the agent edit settings, permissions, or sandbox configuration.
-- INV-10: The user layer carries conveniences only. Whatever a repository needs to pass `make verify` or to stop a bad push lives in that repository.
-- INV-11: The installer writes user-layer files only when a person runs it, shows each change before writing, and leaves files it does not manage as they are.
-- INV-12: Self-improvement arrives as a draft pull request with its evidence. The one automatic change is moving `stable` to a commit that passed the evals.
-- INV-13: The outcomes log holds counts and kinds only: no prose, paths, or commands.
+- INV-04: Everything fetched from outside, CI actions included, is pinned in one file: a 40-character commit SHA, or a version with a checksum, each with the date it was last checked.
+- INV-05: Scripts and tests run on Linux and on macOS, on what each system ships plus the pinned tools.
 
 ## Tests
 
@@ -36,8 +31,6 @@ Tests keep their temporary files under `$TMPDIR`, so `make verify` passes inside
 and a tier. The owner answers `/ok`, with overrides. Default tier is history; promote a row to behavior or
 invariant only when later work must keep it, and name its test or `INV-xx` in the row. Recommend the interview
 (`/spec --grill`) when the table holds five or more owner decisions or any irreversible effect.
-A repository whose `AGENTS.md` declares its own planning convention (OpenSpec, for one) keeps it: `/spec` writes
-that repository's artifacts in that repository's layout.
 
 ## Records
 
@@ -48,3 +41,8 @@ and tests, follow the code and tests and say so.
 ## Language
 
 `AGENTS.md`, skills, and code comments are English. README, ADRs, commit messages, and test names are Japanese.
+
+## Building (temporary)
+
+The harness is still being built. `build/README.md` holds the stages, the invariants each stage adds to this file,
+and the rules that apply only while building. This section and `build/` are deleted when the last stage is done.
