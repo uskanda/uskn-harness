@@ -4,7 +4,7 @@
 SHELL := /bin/sh
 export PATH := $(CURDIR)/.tools/bin:$(PATH)
 
-CHECKS := check-invariants check-invariant-change check-versions check-adr check-assumptions check-shell check-tests check-plans check-change
+CHECKS := check-invariants check-invariant-change check-versions check-adr check-assumptions check-shell check-tests check-plans check-change check-instructions check-glossary check-text
 
 # Each check records a failure of the verify convention in the outcomes log before it fails.
 FAIL = || { sh scripts/record-outcome.sh verify verify-fail 1; exit 1; }
@@ -47,3 +47,13 @@ check-change:
 
 check-plans:
 	sh scripts/check-plans.sh . $(FAIL)
+
+check-instructions:
+	sh scripts/check-instructions.sh templates/user/instructions.md $(FAIL)
+
+# The Japanese documents: README.md and docs/ (README「文章の検査」).
+check-glossary:
+	sh scripts/check-glossary.sh docs/glossary.yml README.md $$(find docs -type f -name '*.md' | sort) $(FAIL)
+
+check-text:
+	sh scripts/check-text.sh README.md docs $(FAIL)
