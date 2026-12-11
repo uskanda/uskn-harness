@@ -1,0 +1,9 @@
+#!/bin/sh
+# Run the verify convention before every push (INV-07): `make verify-fast` first when the repository has it,
+# then `make verify`. Either failing stops the push.
+set -eu
+cd "$(git rev-parse --show-toplevel)"
+if make -n verify-fast >/dev/null 2>&1; then
+  make verify-fast
+fi
+make verify
