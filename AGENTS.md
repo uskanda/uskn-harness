@@ -15,6 +15,8 @@ owner's approval and a commit trailer `Invariant-Change: INV-xx`.
 - INV-05: Scripts and tests run on Linux and on macOS with the system `bash` and tools.
 - INV-06: A product repository is required to carry three things only: `AGENTS.md`, `README.md`, and a `verify` target.
 - INV-07: The pre-push hook runs the verify convention, and the repository settings deny an agent's `git push --no-verify`.
+- INV-08: Writes stay inside the project root and the directories a person added for this session (`/add-dir`). Otherwise work reaches another repository as a pull request or a handoff document.
+- INV-09: Only a person loosens a limit. No tier lets the agent edit settings, permissions, or sandbox configuration.
 
 ## Tests
 
@@ -22,6 +24,7 @@ Write the test first and commit it red, alone, before the change that makes it p
 result, not the order: each changed behavior has a test that fails on the base tree and passes on the changed tree.
 A change with no such test states why in a `Test-Exempt: <kind>: <reason>` trailer. Editing a test after its red
 commit needs the owner's approval and a `Test-Amend: <reason>` trailer; ask before adding one.
+Tests keep their temporary files under `$TMPDIR`, so `make verify` passes inside the `dev` sandbox.
 
 ## Planning
 
