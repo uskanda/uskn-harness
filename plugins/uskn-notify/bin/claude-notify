@@ -32,6 +32,20 @@ VOICEVOX_URL="${VOICEVOX_URL:-http://localhost:50021}"
 VOICEVOX_SPEAKER="${VOICEVOX_SPEAKER:-8}"
 VOICEVOX_QUERY_TIMEOUT="${VOICEVOX_QUERY_TIMEOUT:-20}"
 
+# Turn English words into katakana before speaking or relaying (claude-notify-kana: the dictionary, upper-case
+# acronyms, then kanalizer). The venv install-kanalizer makes is preferred because only it has kanalizer. A failed or
+# empty conversion keeps the message as it was, so a host without Python still speaks.
+kana_message() {
+  local py="${CLAUDE_NOTIFY_KANA_PYTHON:-$HOME/.local/share/claude-notify/venv/bin/python3}"
+  [ -x "$py" ] || py=python3
+  local out
+  out=$("$py" "$BIN_DIR/claude-notify-kana" "$1" 2>/dev/null) && [ -n "$out" ] || return 1
+  printf '%s' "$out"
+}
+if KANA_OUT=$(kana_message "$MESSAGE"); then
+  MESSAGE="$KANA_OUT"
+fi
+
 voicevox_speak() {
   local text="$1"
 

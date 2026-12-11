@@ -18,6 +18,9 @@ and each command in `bin/` to `~/.local/bin/<command>`. The commands came from t
 - `claude-notify-nag`: repeats a reminder until you answer, every `CLAUDE_NAG_INTERVAL` seconds (600 by default).
 - `claude-notify-daemon`, `claude-notify-ntfy-sub`: the receivers for relayed messages (macOS).
 - `install-voicevox-engine`: downloads and starts the VOICEVOX engine (macOS, about 1.8 GB).
+- `claude-notify-kana [message]`: turns the English words of a message into katakana. `claude-notify` runs it before
+  speaking or relaying; see Reading English words below.
+- `install-kanalizer`: installs kanalizer into `~/.local/share/claude-notify/venv` (optional).
 
 ## Settings
 
@@ -43,10 +46,25 @@ The voice reads `VOICEVOX_URL`, `VOICEVOX_SPEAKER`, and `VOICEVOX_QUERY_TIMEOUT`
 claude-notify-daemon install      # LaunchAgent com.claude.notify-daemon: receives from SSH and devcontainers
 claude-notify-ntfy-sub install    # LaunchAgent com.claude.notify-ntfy-sub: idles until CLAUDE_NTFY_URL is set
 install-voicevox-engine           # the VOICEVOX engine on localhost:50021
+install-kanalizer                 # kanalizer for English words not in the dictionary
 ```
 
 Once a LaunchAgent is installed, `uskn-harness sync` installs it again whenever its command changes, so the running
 receiver matches the plugin. The plist names `~/.local/bin/<command>`, not the harness checkout.
+
+## Reading English words
+
+VOICEVOX and `say` read English words inside Japanese text poorly, so `claude-notify` first runs the message through
+`claude-notify-kana`. Each English word gets the first reading that settles it:
+
+1. the dictionary, `$CLAUDE_NOTIFY_KANA_DICT` or `~/.config/claude-notify/kana-dict.tsv`: one `word<TAB>reading` per
+   line, the exact spelling first, then ignoring case. The dotfiles distribute this file
+2. an upper-case word of 2 to 6 letters: the letter names one by one (`API` → `エーピーアイ`)
+3. kanalizer's estimate, when `install-kanalizer` has installed it
+4. otherwise the word stays in letters
+
+A failed or empty conversion leaves the message as it was. No LLM runs while speaking: when a word sounds wrong, run
+the `notify-kana` skill in a session (`/notify-kana Kubernetes`) and Claude writes its reading into the dictionary.
 
 ## Windows
 
