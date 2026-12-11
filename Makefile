@@ -4,30 +4,43 @@
 SHELL := /bin/sh
 export PATH := $(CURDIR)/.tools/bin:$(PATH)
 
-CHECKS := check-invariants check-versions check-adr check-assumptions check-shell check-tests
+CHECKS := check-invariants check-invariant-change check-versions check-adr check-assumptions check-shell check-tests check-change
 
-.PHONY: verify setup $(CHECKS)
+# Each check records a failure of the verify convention in the outcomes log before it fails.
+FAIL = || { sh scripts/record-outcome.sh verify verify-fail 1; exit 1; }
+
+.PHONY: verify setup behaviors $(CHECKS)
 
 verify: $(CHECKS)
+	@sh scripts/record-outcome.sh verify verify-pass 1
 
 setup:
 	sh scripts/setup.sh versions.txt .tools
 
+behaviors:
+	@sh scripts/behaviors.sh AGENTS.md tests
+
 check-invariants:
-	sh scripts/check-invariants.sh AGENTS.md tests
+	sh scripts/check-invariants.sh AGENTS.md tests $(FAIL)
+
+check-invariant-change:
+	sh scripts/check-invariant-change.sh . $(FAIL)
 
 check-versions:
-	sh scripts/check-versions.sh versions.txt .github/workflows
+	sh scripts/check-versions.sh versions.txt .github/workflows $(FAIL)
 
 check-adr:
-	sh scripts/check-adr.sh docs/adr
+	sh scripts/check-adr.sh docs/adr $(FAIL)
 
 check-assumptions:
-	sh scripts/check-assumptions.sh docs/assumptions.md
+	sh scripts/check-assumptions.sh docs/assumptions.md $(FAIL)
 
 check-shell:
-	@command -v shellcheck >/dev/null 2>&1 || { echo "check-shell: shellcheck is missing; run make setup"; exit 1; }
-	shellcheck --shell=sh -x scripts/*.sh tests/*.sh
+	@command -v shellcheck >/dev/null 2>&1 || { echo "check-shell: shellcheck is missing; run make setup"; false; } $(FAIL)
+	shellcheck --shell=sh -x scripts/*.sh tests/*.sh .githooks/pre-push templates/product/.githooks/pre-push $(FAIL)
 
 check-tests:
-	sh scripts/run-tests.sh tests
+	sh scripts/run-tests.sh tests $(FAIL)
+
+check-change:
+	sh scripts/check-change.sh . $(FAIL)
