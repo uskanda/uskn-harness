@@ -1,0 +1,27 @@
+{
+  "permissions": {
+    "blockWritesOutsideWorkingDirectories": true,
+    "allow": [
+      "WebFetch(domain:*)"
+    ],
+    "ask": [
+      "Bash(dangerouslyDisableSandbox:true)"
+    ],
+    "deny": [
+      "Edit(./.claude/settings.json)",
+      "Edit(./.claude/settings.local.json)",
+      "Edit(~/.claude/settings.json)",
+      "Edit(~/.claude/settings.local.json)",
+      "Bash(*uskn-harness install*)",
+      "Bash(*uskn-harness init*)"
+    ]
+  },
+  "sandbox": {
+    "enabled": true,
+    "failIfUnavailable": true,
+    "autoAllowBashIfSandboxed": true,
+    "network": {
+      "allowLocalBinding": true
+    }
+  }
+}
