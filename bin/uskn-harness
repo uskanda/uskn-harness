@@ -14,12 +14,14 @@ untrusted() {
   unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN GITLAB_TOKEN
   CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1
   export CLAUDE_CODE_SUBPROCESS_ENV_SCRUB
-  # No user layer (settings, hooks, plugins), and safe mode keeps skills and CLAUDE.md files out.
-  # The tier's settings come by --settings, which also makes its sandbox admin-required.
+  # An empty --setting-sources loads neither the user layer nor the settings of the repository under study;
+  # safe mode keeps skills, plugins, hooks, MCP servers, and CLAUDE.md files out. The tier's settings come by
+  # --settings, which also makes its sandbox admin-required.
   exec claude --safe-mode --setting-sources "$SOURCES" --settings "$root/tiers/untrusted/settings.json" "$@"
 }
 
-SOURCES=project,local
+# The settings sources to load: none.
+SOURCES=
 [ $# -ge 1 ] || usage
 cmd=$1
 shift
