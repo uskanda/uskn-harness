@@ -175,3 +175,44 @@ load fixtures/confined
   refute grep -q install "$USKN_HARNESS_STUB_LOG"
   [ ! -e "$RECORDS" ]
 }
+
+# ------------------------------------------------------------------ claude-notify speaking on macOS
+
+# stub_speaker <dir>: put uname (Darwin), python3, curl (answers VOICEVOX and writes a WAV for -o), afplay (logs, and holds
+# its file for AFPLAY_HOLD seconds like a playback in flight) and say (logs) into <dir>.
+stub_speaker() {
+  mkdir -p "$1"
+  printf '#!/bin/sh\necho Darwin\n' > "$1/uname"
+  cat > "$1/curl" <<'STUB'
+#!/bin/sh
+out=""
+while [ $# -gt 0 ]; do [ "$1" = -o ] && { out="$2"; shift; }; shift; done
+if [ -n "$out" ]; then printf 'RIFFfakeWAVE' > "$out"; else echo '{}'; fi
+STUB
+  printf '#!/bin/sh\necho "afplay $1" >> "$SPEAK_LOG"\nsleep "${AFPLAY_HOLD:-0}"\n' > "$1/afplay"
+  printf '#!/bin/sh\necho "say $*" >> "$SPEAK_LOG"\n' > "$1/say"
+  # python3 only URL-encodes the text here; a shim manager behind the real one may not run under the test's HOME.
+  printf '#!/bin/sh\nprintf "%%s\\n" "$3"\n' > "$1/python3"
+  chmod +x "$1"/*
+}
+
+@test "claude-notify on macOS: two notifications that overlap both play through VOICEVOX, neither falls back to say" {
+  stub_speaker "$BATS_TEST_TMPDIR/stubs"
+  export SPEAK_LOG="$BATS_TEST_TMPDIR/speak.log" TMPDIR="$BATS_TEST_TMPDIR/tmp"; mkdir -p "$TMPDIR"
+  PATH="$BATS_TEST_TMPDIR/stubs:$PATH" AFPLAY_HOLD=2 "$PLUGIN/bin/claude-notify" first &
+  sleep 1
+  PATH="$BATS_TEST_TMPDIR/stubs:$PATH" "$PLUGIN/bin/claude-notify" second
+  wait
+  cat "$SPEAK_LOG"
+  refute grep -q '^say' "$SPEAK_LOG"
+  [ "$(grep -c '^afplay' "$SPEAK_LOG")" -eq 2 ]
+}
+
+@test "claude-notify on macOS: the WAV goes under TMPDIR and is removed after playback" {
+  stub_speaker "$BATS_TEST_TMPDIR/stubs"
+  export SPEAK_LOG="$BATS_TEST_TMPDIR/speak.log" TMPDIR="$BATS_TEST_TMPDIR/tmp/"; mkdir -p "$TMPDIR"
+  PATH="$BATS_TEST_TMPDIR/stubs:$PATH" run "$PLUGIN/bin/claude-notify" hello
+  [ "$status" -eq 0 ]
+  grep -qE "^afplay $BATS_TEST_TMPDIR/tmp/voicevox_" "$SPEAK_LOG"
+  [ -z "$(ls -A "$BATS_TEST_TMPDIR/tmp")" ]
+}
