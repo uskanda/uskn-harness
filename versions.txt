@@ -1,0 +1,9 @@
+# Everything fetched from outside, pinned (INV-04). Read by scripts/check-versions.sh and scripts/setup.sh.
+# Fields: kind name ref checksum checked platform url. "-" marks an empty field.
+# action: ref is the 40-character commit SHA. tool: ref is the version, checksum is the sha256 of the download.
+# checked: the date the entry was last checked (YYYY-MM-DD).
+action actions/checkout 3d3c42e5aac5ba805825da76410c181273ba90b1 - 2026-12-11 - -
+tool shellcheck 0.12.0 28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754 2026-12-11 linux-x86_64 https://github.com/koalaman/shellcheck/releases/download/v0.12.0/shellcheck-v0.12.0.linux.x86_64.tar.xz
+tool shellcheck 0.12.0 ce1d8583a588c1065afc6808ee2d80746d463228323281e625300b3c5df35491 2026-12-11 linux-aarch64 https://github.com/koalaman/shellcheck/releases/download/v0.12.0/shellcheck-v0.12.0.linux.aarch64.tar.xz
+tool shellcheck 0.12.0 4ea9ce683eb2a3350fb87940161b0c2c15e5d98dff3f410860401c9c9664c11a 2026-12-11 darwin-aarch64 https://github.com/koalaman/shellcheck/releases/download/v0.12.0/shellcheck-v0.12.0.darwin.aarch64.tar.xz
+tool shellcheck 0.12.0 31b90f7479ff233e612e5a30b8120bd16194bc7453e9dfdbec40328ad791850a 2026-12-11 darwin-x86_64 https://github.com/koalaman/shellcheck/releases/download/v0.12.0/shellcheck-v0.12.0.darwin.x86_64.tar.xz
