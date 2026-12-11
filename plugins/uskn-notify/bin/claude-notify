@@ -47,7 +47,11 @@ voicevox_speak() {
     "${VOICEVOX_URL}/audio_query?text=${encoded}&speaker=${VOICEVOX_SPEAKER}") || return 1
 
   local tmp
-  tmp=$(mktemp /tmp/voicevox_XXXXXX.wav) || return 1
+  # The X's must end the template: BSD mktemp (macOS) leaves them unreplaced when a suffix such as .wav follows, so
+  # every call used the same literal name and an overlapping notification failed over to `say`. afplay reads the
+  # format from the RIFF header, so the file needs no extension.
+  local tmpdir="${TMPDIR:-/tmp}"
+  tmp=$(mktemp "${tmpdir%/}/voicevox_XXXXXX") || return 1
 
   if ! curl -sf --max-time "$VOICEVOX_QUERY_TIMEOUT" -X POST \
     -H "Content-Type: application/json" \
