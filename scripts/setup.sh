@@ -61,7 +61,10 @@ fi
 mkdir -p "$work/new/bin" "$work/new/pkg"
 new="$work/new"
 PATH="$new/bin:$PATH"
-export PATH
+# npm keeps its cache and notices in the scratch directory, not in the person's HOME.
+npm_config_cache="$work/npm-cache"
+npm_config_update_notifier=false
+export PATH npm_config_cache npm_config_update_notifier
 
 while read -r kind name version sum _checked _platform url; do
   case $kind in
