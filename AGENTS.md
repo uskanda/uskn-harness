@@ -23,6 +23,15 @@ result, not the order: each changed behavior has a test that fails on the base t
 A change with no such test states why in a `Test-Exempt: <kind>: <reason>` trailer. Editing a test after its red
 commit needs the owner's approval and a `Test-Amend: <reason>` trailer; ask before adding one.
 
+## Planning
+
+`/spec <idea>` ends in one decision table: every decision that is the owner's to make, each with a recommendation
+and a tier. The owner answers `/ok`, with overrides. Default tier is history; promote a row to behavior or
+invariant only when later work must keep it, and name its test or `INV-xx` in the row. Recommend the interview
+(`/spec --grill`) when the table holds five or more owner decisions or any irreversible effect.
+A repository whose `AGENTS.md` declares its own planning convention (OpenSpec, for one) keeps it: `/spec` writes
+that repository's artifacts in that repository's layout.
+
 ## Records
 
 Three tiers. An invariant binds. A behavior binds through its test and the README. Everything else is history:
