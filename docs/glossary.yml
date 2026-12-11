@@ -1,0 +1,19 @@
+# 用語集。文書では term の語を使い、avoid の別名を使わない。scripts/check-glossary.sh が確かめる。
+- term: 所有者
+  avoid: [オーナー]
+- term: 製品リポジトリ
+  avoid: [プロダクトリポジトリ, 製品レポジトリ]
+- term: ユーザー層
+  avoid: [ユーザーレイヤー, ユーザーレベル, ユーザースコープ]
+- term: 無人の実行
+  avoid: [自律実行, 無人実行]
+- term: 検証規約
+  avoid: [検証コマンド規約]
+- term: 不変条件
+  avoid: [インバリアント]
+- term: リポジトリ
+  avoid: [レポジトリ, リポジトリー]
+- term: 結果の記録
+  avoid: [アウトカムログ]
+- term: 決定の表
+  avoid: [決定表, 意思決定テーブル]
