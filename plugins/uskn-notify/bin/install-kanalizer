@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# install-kanalizer: install kanalizer (VOICEVOX's English-word-to-katakana estimator) into a venv of its own, where
+# claude-notify looks for it. Optional, like the VOICEVOX engine: without it, claude-notify-kana still applies the
+# dictionary and the acronym rule and leaves other English words in letters. Idempotent — safe to re-run.
+#
+# Usage:
+#   install-kanalizer            # make the venv and install the pinned kanalizer
+#   install-kanalizer uninstall  # remove the venv
+#
+# Override via env:
+#   KANALIZER_VERSION      default: 0.1.1 (deps.json clis.kanalizer.version)
+#   CLAUDE_NOTIFY_KANA_VENV default: ~/.local/share/claude-notify/venv
+#   PYTHON                 default: python3 (3.9 or later; it only creates the venv)
+set -euo pipefail
+
+VERSION="${KANALIZER_VERSION:-0.1.1}"
+VENV="${CLAUDE_NOTIFY_KANA_VENV:-$HOME/.local/share/claude-notify/venv}"
+PYTHON="${PYTHON:-python3}"
+
+if [[ "${1:-}" == "uninstall" ]]; then
+  echo "Removing ${VENV}..."
+  rm -rf "$VENV"
+  echo "Done."
+  exit 0
+fi
+
+if [[ ! -x "$VENV/bin/python3" ]]; then
+  echo "Creating the venv ${VENV}..."
+  mkdir -p "$(dirname "$VENV")"
+  "$PYTHON" -m venv "$VENV"
+fi
+
+echo "Installing kanalizer==${VERSION}..."
+"$VENV/bin/python3" -m pip install --quiet --disable-pip-version-check "kanalizer==${VERSION}"
+
+"$VENV/bin/python3" -c 'import kanalizer; print("kanalizer ->", kanalizer.convert("kanalizer"))'
+echo "kanalizer is ready; claude-notify uses ${VENV}/bin/python3 from now on."

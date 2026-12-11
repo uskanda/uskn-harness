@@ -75,6 +75,13 @@
       "ref": "99722a59e5ab654bafe68788f3bff7d1c8237f5a",
       "role": "21 English writing rules (CC BY 4.0 + MIT): `agent-style rules`, `agent-style review --audit-only`; used by en-writing. `enable` is not used (the user layer CLAUDE.md is managed by the harness)",
       "checked": "2026-09-05"
+    },
+    "kanalizer": {
+      "package": "kanalizer",
+      "version": "0.1.1",
+      "repo": "VOICEVOX/kanalizer",
+      "role": "English-word-to-katakana estimate for spoken notifications (claude-notify-kana). PyPI wheel (MIT). Not installed by `sync`: `install-kanalizer` puts it in its own venv, ~/.local/share/claude-notify/venv, opt-in like the VOICEVOX engine",
+      "checked": "2026-12-12"
     }
   },
   "skills": {

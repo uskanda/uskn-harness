@@ -1,0 +1,128 @@
+#!/usr/bin/env python3
+"""claude-notify-kana: turn the English words in a spoken message into katakana.
+
+Usage: claude-notify-kana [message]      (the message comes on stdin when no argument is given)
+
+Each English word (a letter, then letters and digits; '-' and "'" join parts into one word) is replaced by the first
+rule that settles it:
+
+  1. the user's dictionary: the exact spelling, then the spelling without regard to case
+  2. an upper-case word of 2 to 6 letters: the letter names one by one (API -> エーピーアイ)
+  3. kanalizer, when it can be imported: its estimate, part by part (camelCase and letter/digit boundaries split)
+  4. otherwise the word stays in letters
+
+A hyphenated word is looked up whole first, then part by part; when no part changes, the word stays as written.
+Everything that is not an English word is printed unchanged. Standard library only (Python 3.9+), so a missing
+kanalizer or dictionary never stops the message.
+
+Dictionary: $CLAUDE_NOTIFY_KANA_DICT, else ~/.config/claude-notify/kana-dict.tsv. One "word<TAB>reading" per line;
+lines starting with '#', blank lines and lines without a tab are skipped.
+"""
+
+import os
+import re
+import sys
+
+LETTERS = {
+    "A": "エー", "B": "ビー", "C": "シー", "D": "ディー", "E": "イー", "F": "エフ", "G": "ジー",
+    "H": "エイチ", "I": "アイ", "J": "ジェー", "K": "ケー", "L": "エル", "M": "エム", "N": "エヌ",
+    "O": "オー", "P": "ピー", "Q": "キュー", "R": "アール", "S": "エス", "T": "ティー", "U": "ユー",
+    "V": "ブイ", "W": "ダブリュー", "X": "エックス", "Y": "ワイ", "Z": "ゼット",
+}
+
+WORD = re.compile(r"[A-Za-z][A-Za-z0-9]*(?:['-][A-Za-z0-9]+)*")
+ACRONYM = re.compile(r"[A-Z]{2,6}")
+# Pieces for kanalizer: runs of letters split at lower->Upper and at UPPER->Upperlower, and runs of digits.
+PIECE = re.compile(r"[A-Z]+(?=[A-Z][a-z])|[A-Z]?[a-z]+|[A-Z]+|[0-9]+")
+
+
+def load_dictionary(path):
+    exact, folded = {}, {}
+    try:
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                line = line.rstrip("\r\n")
+                if not line.strip() or line.lstrip().startswith("#") or "\t" not in line:
+                    continue
+                word, reading = (s.strip() for s in line.split("\t", 1))
+                if word and reading:
+                    exact[word] = reading
+                    folded.setdefault(word.lower(), reading)
+    except OSError:
+        pass
+    return exact, folded
+
+
+def load_kanalizer():
+    try:
+        import kanalizer  # noqa: PLC0415 - optional, installed by install-kanalizer
+    except Exception:  # noqa: BLE001 - any failure to import means "not available"
+        return None
+    return kanalizer
+
+
+class Converter:
+    def __init__(self, dictionary, kanalizer):
+        self.exact, self.folded = dictionary
+        self.kanalizer = kanalizer
+
+    def lookup(self, word):
+        if word in self.exact:
+            return self.exact[word]
+        return self.folded.get(word.lower())
+
+    def estimate(self, word):
+        if self.kanalizer is None:
+            return None
+        out = []
+        for piece in PIECE.findall(word):
+            if piece.isdigit():
+                out.append(piece)
+                continue
+            try:
+                reading = self.kanalizer.convert(piece.lower())
+            except Exception:  # noqa: BLE001 - a word kanalizer cannot read stays in letters
+                return None
+            if not reading:
+                return None
+            out.append(reading)
+        return "".join(out) if out else None
+
+    def part(self, word):
+        reading = self.lookup(word)
+        if reading is not None:
+            return reading
+        if ACRONYM.fullmatch(word):
+            return "".join(LETTERS[c] for c in word)
+        reading = self.estimate(word)
+        return word if reading is None else reading
+
+    def word(self, word):
+        reading = self.lookup(word)
+        if reading is not None:
+            return reading
+        parts = re.split(r"['-]", word)
+        if len(parts) == 1:
+            return self.part(word)
+        converted = [self.part(p) for p in parts]
+        return word if converted == parts else "".join(converted)
+
+    def text(self, text):
+        return WORD.sub(lambda m: self.word(m.group(0)), text)
+
+
+def main(argv):
+    if len(argv) > 1:
+        text = " ".join(argv[1:])
+    else:
+        text = sys.stdin.read().rstrip("\n")
+    path = os.environ.get("CLAUDE_NOTIFY_KANA_DICT") or os.path.join(
+        os.path.expanduser("~"), ".config", "claude-notify", "kana-dict.tsv"
+    )
+    converter = Converter(load_dictionary(path), load_kanalizer())
+    sys.stdout.write(converter.text(text) + "\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

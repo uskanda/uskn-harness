@@ -5,7 +5,9 @@
 REPO="$(cd "$BATS_TEST_DIRNAME/../.." && pwd)"
 CLI="$REPO/bin/uskn-harness"
 PLUGIN="$REPO/plugins/uskn-notify"
-COMMANDS="claude-notify claude-notify.ps1 claude-notify-hook claude-notify-nag claude-notify-daemon claude-notify-ntfy-sub install-voicevox-engine"
+# The real interpreter, resolved before setup moves HOME: a shim manager behind `python3` may not run under the test HOME.
+PY3="$(python3 -c 'import sys; print(sys.executable)' 2>/dev/null)"
+COMMANDS="claude-notify claude-notify.ps1 claude-notify-hook claude-notify-nag claude-notify-daemon claude-notify-ntfy-sub install-voicevox-engine claude-notify-kana install-kanalizer"
 
 setup() {
   export HOME="$BATS_TEST_TMPDIR/home"
@@ -33,7 +35,7 @@ agents_in_sourced_cli() {
 
 # ------------------------------------------------------------------ the plugin itself
 
-@test "the plugin carries its manifest, hooks.json and the seven commands" {
+@test "the plugin carries its manifest, hooks.json and the nine commands" {
   [ "$(jq -r .name "$PLUGIN/.claude-plugin/plugin.json")" = uskn-notify ]
   for c in $COMMANDS; do [ -f "$PLUGIN/bin/$c" ] || { echo "missing $c"; false; }; done
 }
@@ -178,7 +180,7 @@ load fixtures/confined
 
 # ------------------------------------------------------------------ claude-notify speaking on macOS
 
-# stub_speaker <dir>: put uname (Darwin), python3, curl (answers VOICEVOX and writes a WAV for -o), afplay (logs, and holds
+# stub_speaker <dir>: put uname (Darwin), python3, curl (logs the audio_query text, answers VOICEVOX and writes a WAV for -o), afplay (logs, and holds
 # its file for AFPLAY_HOLD seconds like a playback in flight) and say (logs) into <dir>.
 stub_speaker() {
   mkdir -p "$1"
@@ -186,13 +188,16 @@ stub_speaker() {
   cat > "$1/curl" <<'STUB'
 #!/bin/sh
 out=""
-while [ $# -gt 0 ]; do [ "$1" = -o ] && { out="$2"; shift; }; shift; done
-if [ -n "$out" ]; then printf 'RIFFfakeWAVE' > "$out"; else echo '{}'; fi
+last=""
+while [ $# -gt 0 ]; do [ "$1" = -o ] && { out="$2"; shift; }; last="$1"; shift; done
+last="${last#*text=}"; last="${last%%&*}"
+if [ -n "$out" ]; then printf 'RIFFfakeWAVE' > "$out"; else echo "query $last" >> "$SPEAK_LOG"; echo '{}'; fi
 STUB
   printf '#!/bin/sh\necho "afplay $1" >> "$SPEAK_LOG"\nsleep "${AFPLAY_HOLD:-0}"\n' > "$1/afplay"
   printf '#!/bin/sh\necho "say $*" >> "$SPEAK_LOG"\n' > "$1/say"
-  # python3 only URL-encodes the text here; a shim manager behind the real one may not run under the test's HOME.
-  printf '#!/bin/sh\nprintf "%%s\\n" "$3"\n' > "$1/python3"
+  # python3 -c only URL-encodes the text: the stub passes it through unencoded so the log shows what VOICEVOX was given.
+  # Anything else (claude-notify-kana) goes to the real interpreter; a shim manager may not run under the test's HOME.
+  printf '#!/bin/sh\nif [ "$1" = -c ]; then printf "%%s\\n" "$3"; else exec "%s" "$@"; fi\n' "$PY3" > "$1/python3"
   chmod +x "$1"/*
 }
 
@@ -215,4 +220,187 @@ STUB
   [ "$status" -eq 0 ]
   grep -qE "^afplay $BATS_TEST_TMPDIR/tmp/voicevox_" "$SPEAK_LOG"
   [ -z "$(ls -A "$BATS_TEST_TMPDIR/tmp")" ]
+}
+
+# ------------------------------------------------------------------ claude-notify-kana (spec: notify-kana)
+
+KANA="$PLUGIN/bin/claude-notify-kana"
+
+# kana <text>: run the converter with the dictionary at $BATS_TEST_TMPDIR/dict.tsv and no kanalizer on the path.
+kana() { CLAUDE_NOTIFY_KANA_DICT="$BATS_TEST_TMPDIR/dict.tsv" run "$PY3" -S "$KANA" "$1"; }
+dict() { printf '%s\n' "$@" > "$BATS_TEST_TMPDIR/dict.tsv"; }
+
+@test "kana: a word in the dictionary becomes its reading" {
+  dict $'GitHub\tギットハブ'
+  kana 'GitHubで完了しました'
+  [ "$status" -eq 0 ]
+  [ "$output" = 'ギットハブで完了しました' ]
+}
+
+@test "kana: the dictionary matches without regard to case, after the exact spelling" {
+  dict $'claude\tクロード' $'PR\tプルリク'
+  kana 'ClaudeがPRを作りました'
+  [ "$output" = 'クロードがプルリクを作りました' ]
+}
+
+@test "kana: a hyphenated word is looked up whole, then part by part" {
+  dict $'uskn-harness\tユースケンハーネス' $'notify\tノティファイ'
+  kana 'uskn-harnessとclaude-notify'
+  [ "$output" = 'ユースケンハーネスとclaudeノティファイ' ]
+}
+
+@test "kana: comment lines, blank lines and malformed lines in the dictionary are skipped" {
+  dict '# comment' '' 'no-tab-here' $'Mac\tマック'
+  kana 'Macです'
+  [ "$status" -eq 0 ]
+  [ "$output" = 'マックです' ]
+}
+
+@test "kana: without a dictionary file the other rules still apply and the exit code is 0" {
+  kana 'PRを作りました'
+  [ "$status" -eq 0 ]
+  [ "$output" = 'ピーアールを作りました' ]
+}
+
+@test "kana: CLAUDE_NOTIFY_KANA_DICT unset reads ~/.config/claude-notify/kana-dict.tsv" {
+  mkdir -p "$HOME/.config/claude-notify"; printf 'Mac\tマック\n' > "$HOME/.config/claude-notify/kana-dict.tsv"
+  run "$PY3" -S "$KANA" 'Macです'
+  [ "$output" = 'マックです' ]
+}
+
+@test "kana: an upper-case word of 2 to 6 letters is spelled out letter by letter" {
+  kana 'APIとCIとPRとXYZABC'
+  [ "$output" = 'エーピーアイとシーアイとピーアールとエックスワイゼットエービーシー' ]
+}
+
+@test "kana: an upper-case word of 7 letters or one letter is not spelled out" {
+  kana 'ABCDEFGとA'
+  [ "$output" = 'ABCDEFGとA' ]
+}
+
+@test "kana: without kanalizer a word no rule settles stays in letters" {
+  kana 'Kubernetesを入れました'
+  [ "$status" -eq 0 ]
+  [ "$output" = 'Kubernetesを入れました' ]
+}
+
+@test "kana: Japanese, digits, symbols and spaces are left as they are" {
+  kana '3件の確認待ちです。 100% (済) '
+  [ "$output" = '3件の確認待ちです。 100% (済) ' ]
+}
+
+@test "kana: the message can come on standard input" {
+  dict $'Mac\tマック'
+  CLAUDE_NOTIFY_KANA_DICT="$BATS_TEST_TMPDIR/dict.tsv" run "$PY3" -S "$KANA" <<<'Macです'
+  [ "$output" = 'マックです' ]
+}
+
+# fake_kanalizer: a module named kanalizer whose convert() marks what it was given, on PYTHONPATH.
+fake_kanalizer() {
+  mkdir -p "$BATS_TEST_TMPDIR/py"
+  printf 'def convert(word):\n    return "<" + word + ">"\n' > "$BATS_TEST_TMPDIR/py/kanalizer.py"
+}
+
+@test "kana: with kanalizer a word no other rule settles gets its estimate, given in lower case" {
+  fake_kanalizer
+  CLAUDE_NOTIFY_KANA_DICT="$BATS_TEST_TMPDIR/dict.tsv" PYTHONPATH="$BATS_TEST_TMPDIR/py" run "$PY3" "$KANA" 'Kubernetesを入れました'
+  [ "$output" = '<kubernetes>を入れました' ]
+}
+
+@test "kana: with kanalizer a camelCase word and a word with digits are estimated part by part" {
+  fake_kanalizer
+  CLAUDE_NOTIFY_KANA_DICT="$BATS_TEST_TMPDIR/dict.tsv" PYTHONPATH="$BATS_TEST_TMPDIR/py" run "$PY3" "$KANA" 'useStateとvite5'
+  [ "$output" = '<use><state>と<vite>5' ]
+}
+
+@test "kana: the dictionary and the acronym rule win over kanalizer" {
+  fake_kanalizer; dict $'GitHub\tギットハブ'
+  CLAUDE_NOTIFY_KANA_DICT="$BATS_TEST_TMPDIR/dict.tsv" PYTHONPATH="$BATS_TEST_TMPDIR/py" run "$PY3" "$KANA" 'GitHubのAPI'
+  [ "$output" = 'ギットハブのエーピーアイ' ]
+}
+
+@test "kana: a kanalizer error leaves that word in letters" {
+  mkdir -p "$BATS_TEST_TMPDIR/py"; printf 'def convert(word):\n    raise ValueError(word)\n' > "$BATS_TEST_TMPDIR/py/kanalizer.py"
+  CLAUDE_NOTIFY_KANA_DICT="$BATS_TEST_TMPDIR/dict.tsv" PYTHONPATH="$BATS_TEST_TMPDIR/py" run "$PY3" "$KANA" 'Kubernetesです'
+  [ "$status" -eq 0 ]
+  [ "$output" = 'Kubernetesです' ]
+}
+
+# ------------------------------------------------------------------ claude-notify converts before speaking (spec: notify-kana)
+
+@test "claude-notify on macOS: the text VOICEVOX gets has gone through the dictionary" {
+  stub_speaker "$BATS_TEST_TMPDIR/stubs"
+  export SPEAK_LOG="$BATS_TEST_TMPDIR/speak.log" TMPDIR="$BATS_TEST_TMPDIR/tmp"; mkdir -p "$TMPDIR"
+  mkdir -p "$HOME/.config/claude-notify"; printf 'uskn-harness\tユースケンハーネス\n' > "$HOME/.config/claude-notify/kana-dict.tsv"
+  PATH="$BATS_TEST_TMPDIR/stubs:$PATH" run "$PLUGIN/bin/claude-notify" 'uskn-harness、PRを作りました'
+  [ "$status" -eq 0 ]
+  grep -qxF 'query ユースケンハーネス、ピーアールを作りました' "$SPEAK_LOG"
+}
+
+@test "claude-notify on macOS: when the conversion fails the message is spoken as it was" {
+  stub_speaker "$BATS_TEST_TMPDIR/stubs"
+  export SPEAK_LOG="$BATS_TEST_TMPDIR/speak.log" TMPDIR="$BATS_TEST_TMPDIR/tmp"; mkdir -p "$TMPDIR"
+  printf '#!/bin/sh\nexit 1\n' > "$BATS_TEST_TMPDIR/broken-python"; chmod +x "$BATS_TEST_TMPDIR/broken-python"
+  PATH="$BATS_TEST_TMPDIR/stubs:$PATH" CLAUDE_NOTIFY_KANA_PYTHON="$BATS_TEST_TMPDIR/broken-python" run "$PLUGIN/bin/claude-notify" 'PRを作りました'
+  [ "$status" -eq 0 ]
+  grep -qxF 'query PRを作りました' "$SPEAK_LOG"
+}
+
+@test "claude-notify on macOS: an empty conversion is a failure too" {
+  stub_speaker "$BATS_TEST_TMPDIR/stubs"
+  export SPEAK_LOG="$BATS_TEST_TMPDIR/speak.log" TMPDIR="$BATS_TEST_TMPDIR/tmp"; mkdir -p "$TMPDIR"
+  printf '#!/bin/sh\nexit 0\n' > "$BATS_TEST_TMPDIR/silent-python"; chmod +x "$BATS_TEST_TMPDIR/silent-python"
+  PATH="$BATS_TEST_TMPDIR/stubs:$PATH" CLAUDE_NOTIFY_KANA_PYTHON="$BATS_TEST_TMPDIR/silent-python" run "$PLUGIN/bin/claude-notify" 'PRを作りました'
+  grep -qxF 'query PRを作りました' "$SPEAK_LOG"
+}
+
+@test "claude-notify: the kanalizer venv's Python runs the conversion when it is there" {
+  stub_speaker "$BATS_TEST_TMPDIR/stubs"
+  export SPEAK_LOG="$BATS_TEST_TMPDIR/speak.log" TMPDIR="$BATS_TEST_TMPDIR/tmp"; mkdir -p "$TMPDIR"
+  venv="$HOME/.local/share/claude-notify/venv/bin"; mkdir -p "$venv"
+  printf '#!/bin/sh\necho "venv $*" >> "$SPEAK_LOG"\nexec "%s" "$@"\n' "$PY3" > "$venv/python3"; chmod +x "$venv/python3"
+  PATH="$BATS_TEST_TMPDIR/stubs:$PATH" run "$PLUGIN/bin/claude-notify" 'PRです'
+  grep -q "^venv $PLUGIN/bin/claude-notify-kana" "$SPEAK_LOG"
+  grep -qxF 'query ピーアールです' "$SPEAK_LOG"
+}
+
+# ------------------------------------------------------------------ install-kanalizer (spec: notify-plugin, notify-kana)
+
+# fake_python <log>: a python3 whose `-m venv <dir>` makes <dir>/bin/python3, a copy of itself that logs every call.
+fake_python() {
+  cat > "$BATS_TEST_TMPDIR/fake-python3" <<STUB
+#!/bin/sh
+echo "\$0 \$*" >> "$1"
+if [ "\$1" = -m ] && [ "\$2" = venv ]; then mkdir -p "\$3/bin"; cp "\$0" "\$3/bin/python3"; fi
+exit 0
+STUB
+  chmod +x "$BATS_TEST_TMPDIR/fake-python3"
+}
+
+@test "install-kanalizer makes the venv under ~/.local/share/claude-notify and installs the pinned kanalizer there" {
+  log="$BATS_TEST_TMPDIR/py.log"; fake_python "$log"
+  PYTHON="$BATS_TEST_TMPDIR/fake-python3" run "$PLUGIN/bin/install-kanalizer"
+  [ "$status" -eq 0 ]
+  venv="$HOME/.local/share/claude-notify/venv"
+  grep -qF -- "-m venv $venv" "$log"
+  grep -qF -- "$venv/bin/python3 -m pip install --quiet --disable-pip-version-check kanalizer==$(jq -r .clis.kanalizer.version "$REPO/deps.json")" "$log"
+}
+
+@test "install-kanalizer pins the version deps.json records" {
+  [ "$(jq -r .clis.kanalizer.version "$REPO/deps.json")" = 0.1.1 ]
+  grep -q 'KANALIZER_VERSION:-0.1.1}' "$PLUGIN/bin/install-kanalizer"
+}
+
+@test "install-kanalizer uninstall removes the venv and nothing else" {
+  venv="$HOME/.local/share/claude-notify/venv"; mkdir -p "$venv/bin"; echo keep > "$HOME/.local/share/claude-notify/other"
+  run "$PLUGIN/bin/install-kanalizer" uninstall
+  [ "$status" -eq 0 ]
+  [ ! -e "$venv" ]
+  [ "$(cat "$HOME/.local/share/claude-notify/other")" = keep ]
+}
+
+@test "sync never installs kanalizer: no venv appears" {
+  run "$CLI" sync --no-pull
+  [ ! -e "$HOME/.local/share/claude-notify/venv" ]
+  refute grep -q install-kanalizer "$USKN_HARNESS_STUB_LOG"
 }
