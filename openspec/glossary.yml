@@ -214,3 +214,11 @@ terms:
     definition: "管理者の環境でハーネスを直すための作業ツリーで、既定の置き場は `~/repos/uskn-harness`。"
     aliases: []
     en: "development checkout"
+  - term: "不変条件"
+    definition: "リポジトリが常に守る取り決めで、所有者の承認なしに変えず、各項目がテストかlintを参照するもの。"
+    aliases: ["constitution", "憲法"]
+    en: "invariant"
+  - term: "経緯の記録"
+    definition: "決定の理由を残すが後の作業を拘束しない文書で、ADR、`grilling.md`、`design.md`、archive済みの変更を指す。"
+    aliases: []
+    en: "decision history"
