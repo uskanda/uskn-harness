@@ -16,6 +16,8 @@ needs the owner's approval and a commit trailer `Invariant-Change: INV-xx`.
 - INV-03: `make verify` is the verify convention: it runs every check, and CI runs the same target.
 - INV-04: Everything fetched from outside, CI actions included, is pinned in one file: a 40-character commit SHA, or a version with a checksum, each with the date it was last checked.
 - INV-05: Scripts and tests run on Linux and on macOS, on what each system ships plus the pinned tools.
+- INV-07: The pre-push hook, here and in the template for product repositories, runs the verify convention; the settings beside it deny an agent's `git push --no-verify`.
+- INV-13: The outcomes log holds a timestamp, a check name, a kind from a closed list, and a count: no prose, paths, or commands.
 
 ## Tests
 
