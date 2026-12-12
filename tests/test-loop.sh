@@ -6,6 +6,8 @@
 # shellcheck disable=SC2016
 # shellcheck source=tests/lib.sh
 . "$(dirname "$0")/lib.sh"
+# shellcheck source=tests/json-lib.sh
+. "$(dirname "$0")/json-lib.sh"
 
 LOOP="$ROOT/scripts/loop.sh"
 EVAL="$ROOT/scripts/eval.sh"
@@ -316,6 +318,37 @@ agent_without_credentials() {
   grep -q -- '--max-budget-usd 1.5' "$w/log/args"
 }
 
+# Claude Code forces the default permission mode on a start whose environment is scrubbed, so a permission mode
+# allows nothing there; the tools are named instead.
+agent_tools_listed() {
+  w=$(world)
+  mkdir "$w/work"
+  echo 'hello' >"$w/prompt"
+  in_world "$w" sh "$AGENT" "$w/work" "$w/prompt"
+  cat "$w/log/args"
+  grep -qE -- '--allowedTools [A-Za-z,]*Edit' "$w/log/args"
+  grep -qE -- '--allowedTools [A-Za-z,]*Write' "$w/log/args"
+  grep -qE -- '--allowedTools [A-Za-z,]*Bash' "$w/log/args"
+  fails grep -q -- '--permission-mode' "$w/log/args"
+}
+
+# The variables of the agent's start do not reach the commands its Bash tool runs; the settings carry them there.
+agent_settings_hide_config() {
+  w=$(world)
+  mkdir "$w/work"
+  echo 'hello' >"$w/prompt"
+  in_world "$w" sh "$AGENT" "$w/work" "$w/prompt"
+  json_paths "$w/work/.claude/settings.local.json" >"$w/paths"
+  cat "$w/paths"
+  grep -qx 'env.GIT_CONFIG_GLOBAL=/dev/null' "$w/paths"
+  grep -qx 'env.GIT_CONFIG_SYSTEM=/dev/null' "$w/paths"
+  grep -qx 'env.GIT_TERMINAL_PROMPT=0' "$w/paths"
+  grep -q '^env.GH_CONFIG_DIR=' "$w/paths"
+  grep -qx 'permissions.blockReadsOutsideWorkingDirectories=true' "$w/paths"
+  grep -qx 'sandbox.enabled=true' "$w/paths"
+  grep -qx 'sandbox.allowUnsandboxedCommands=false' "$w/paths"
+}
+
 no_api_key() {
   w=$(world)
   seen "$w" 1.0.0 model-old
@@ -375,6 +408,8 @@ it "追随のループの報告は、確かめた版が今の版より古い前�
 it "モデルが前回の実行と違うとき、部品の測り直しが、部品を1つずつ外した結果を出す" remeasure_on_new_model
 it "版の一覧の確かめた日付が90日より古い項目を、版の更新のループが挙げる" stale_versions_listed
 it "ループのエージェントの起動は、gitとGitHubの認証情報を渡さず、1回の費用の上限を付ける" agent_without_credentials
+it "ループのエージェントの起動は、使える道具を名前で渡し、権限のモードに頼らない" agent_tools_listed
+it "ループのエージェントの設定は、Bashのコマンドにも、gitとGitHubのCLIに所有者の設定を読ませない" agent_settings_hide_config
 it "ループの起動の環境に、APIキーの変数が無い" no_api_key
 it "所有者の指定がある部品は、退役の提案に出ない" kept_part_not_proposed
 it "所有者の指定がある部品も評価され、結果が報告に出る" kept_part_still_measured
