@@ -136,16 +136,13 @@ json_paths() {
   ' "$1"
 }
 
-# settings_same TARGET STAGED: every top-level key of STAGED holds the same values in TARGET. Keys only TARGET
-# holds are not compared: Claude Code writes its own there, such as enabledPlugins when a plugin is installed.
+# settings_same TARGET STAGED: TARGET holds every value of STAGED. Keys and values only TARGET holds are not compared:
+# Claude Code writes its own there, such as enabledPlugins when a plugin is installed, and a person may add rules and
+# settings of their own, also inside the keys the harness places.
 settings_same() {
-  json_paths "$2" | sort >"$work/want"
-  sed 's/[^A-Za-z0-9_-].*//' "$work/want" | sort -u >"$work/keys"
-  json_paths "$1" 2>/dev/null | awk '
-    NR == FNR { want[$0] = 1; next }
-    { key = $0; sub(/[^A-Za-z0-9_-].*/, "", key); if (key in want) print }
-  ' "$work/keys" - | sort >"$work/have"
-  cmp -s "$work/want" "$work/have"
+  json_paths "$2" | LC_ALL=C sort -u >"$work/want"
+  json_paths "$1" 2>/dev/null | LC_ALL=C sort -u >"$work/have"
+  [ -z "$(LC_ALL=C comm -23 "$work/want" "$work/have")" ]
 }
 
 # same_content TARGET STAGED REL: TARGET already holds what install places as REL.
