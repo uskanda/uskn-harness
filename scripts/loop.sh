@@ -186,7 +186,7 @@ follow() {
     old_assumptions "$version" "$tmp/assumptions" >"$tmp/old"
     if [ -s "$tmp/old" ]; then cat "$tmp/old"; else echo "無い。"; fi
   } >"$tmp/body"
-  issue "追随：Claude Code $version、モデル $model" "$tmp/body"
+  issue "追随：Claude Code ${version}、モデル $model" "$tmp/body"
   rm -rf "$tmp"
 }
 
