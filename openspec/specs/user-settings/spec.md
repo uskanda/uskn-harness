@@ -56,7 +56,7 @@ OSは `uname -s` が `Linux` なら `settings-linux.json`、`Darwin` なら `set
 
 #### Scenario: 分ける前と同じ合成
 - **WHEN** 管理者の環境のLinuxの端末で、端末別設定の無いまま合成を求める
-- **THEN** 合成は、分ける前の `templates/user/settings.json` と同じキーと、同じ配列の要素を持つ
+- **THEN** 合成は、分ける前の `templates/user/settings.json` から、廃止した `uskn-loop *` を除いたものと同じキーと、同じ配列の要素を持つ
 
 ### Requirement: live へのマージ
 syncは合成をliveの `~/.claude/settings.json` へマージしなければならない（MUST）。
@@ -217,8 +217,8 @@ liveか端末別設定がJSONのオブジェクトとして読めないとき、
 - **THEN** batsが失敗し、キーの名前が出る
 
 ### Requirement: sandbox の外で動かすコマンド
-管理者の環境用の設定断片の `sandbox.excludedCommands` は、11個の道具に当たるパターン `<tool> *` を持たなければならない（MUST）。
-11個とは、`git`、`gh`、`glab`、`docker`、`mise`、`claude`、`uskn-harness`、`uskn-loop`、`chezmoi`、`ssh`、`scp` である。
+管理者の環境用の設定断片の `sandbox.excludedCommands` は、10個の道具に当たるパターン `<tool> *` を持たなければならない（MUST）。
+10個とは、`git`、`gh`、`glab`、`docker`、`mise`、`claude`、`uskn-harness`、`chezmoi`、`ssh`、`scp` である。
 これらは効果がコマンドの形から決まる道具であり、bash-guardとauto modeのclassifierが判断する。
 `npm`、`pnpm`、`npx`、`make`、`python`、`node`、`curl` のような、中身を前もって読めない実行のパターンを持ってはならない（MUST NOT）。
 許可ファイルは `DirectoryAdded` のhookがsandboxの外で書くので、`allow-repo.sh` のパターンは持たない。
@@ -237,12 +237,16 @@ liveか端末別設定がJSONのオブジェクトとして読めないとき、
 - **THEN** sandboxによる書き込みの拒否が出ずに、予定が出力される
 
 #### Scenario: 入れ子の claude
-- **WHEN** 管理者の環境の端末のセッションで、`uskn-loop run` の実装役のように `claude -p` を起動する
+- **WHEN** 管理者の環境の端末のセッションで、Bashから `claude -p` を起動する
 - **THEN** 起動した `claude -p` は外側のsandboxの外で動き、自分の設定のsandboxだけに従う
 
 #### Scenario: 閉じた環境の合成
 - **WHEN** 閉じた環境で、端末別設定の無いまま合成を求める
 - **THEN** 合成は `sandbox.excludedCommands` を持たない
+
+#### Scenario: 廃止したループのパターン
+- **WHEN** 管理者の環境で、適用記録の `sandbox.excludedCommands` に `uskn-loop *` がある端末で `sync` を実行する
+- **THEN** liveの `sandbox.excludedCommands` から `uskn-loop *` が消える
 
 ### Requirement: sandbox で書けるキャッシュ
 共通の設定断片の `sandbox.filesystem.allowWrite` は、3つのディレクトリを持たなければならない（MUST）。

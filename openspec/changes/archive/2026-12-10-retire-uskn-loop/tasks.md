@@ -41,4 +41,4 @@
   - archiveまでのmain specsにも残る。archiveのときに、このchangeの差分で消える
   - 残ったsymlinkを扱う `bin/uskn-harness` とそのテスト、`docs/setup-new-machine.md` のwarnの表にも残る
   - 分ける前の設定断片のfixture `bin/tests/fixtures/settings-before-split.json` も、そのまま残す
-- [ ] 6.3 `archive-push` の手順で、レビューの承認のあとにこの変更をarchiveする
+- [x] 6.3 `archive-push` の手順で、レビューの承認のあとにこの変更をarchiveする（archive-pushで完了とみなした）

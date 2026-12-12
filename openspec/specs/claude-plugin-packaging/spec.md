@@ -72,6 +72,7 @@ write-guard、bash-guard、SessionStartとStopのhookには `if` を付けない
 プラグインは `bin/` に、スキルがBashで呼ぶ補助スクリプトの短いコマンドを持たなければならない（MUST）。
 `uskn-repo-context` は `session-start.sh` を、`uskn-terms-check` は `terms-check.sh` を、同じ引数で実行する。
 `uskn-archive-check` も同じく、`archive-check.sh` を同じ引数で実行する。
+`uskn-diff-check` も同じく、`diff-check.sh` を同じ引数で実行する。
 終了コードと出力は、元のスクリプトと同じにする。
 プラグインがsymlinkを通して読み込まれていても動く。
 
@@ -86,6 +87,10 @@ write-guard、bash-guard、SessionStartとStopのhookには `if` を付けない
 #### Scenario: 未archiveの変更の判定
 - **WHEN** 未archiveの変更を足したブランチで `uskn-archive-check --base origin/main` を実行する
 - **THEN** `archive-check.sh --base origin/main` と同じ出力と終了コードになる
+
+#### Scenario: 差分の検査
+- **WHEN** テストファイルを消したブランチで `uskn-diff-check --base origin/main` を実行する
+- **THEN** `diff-check.sh --base origin/main` と同じ出力と終了コードになる
 
 ### Requirement: スキルは短いコマンドで呼ぶ
 スキルは、`session-start.sh` と `terms-check.sh` を `hooks/scripts/` の長いパスで呼んではならない（MUST NOT）。
