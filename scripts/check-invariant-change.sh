@@ -3,13 +3,23 @@
 # naming each invariant it adds, changes, or removes.
 # Usage: check-invariant-change.sh [repo-dir]
 set -eu
+# A hook's environment names the hook's repository (GIT_DIR and its relatives); drop it, so git looks at the paths given.
+# shellcheck disable=SC2046
+unset $(git rev-parse --local-env-vars)
 root=$(cd "${1:-.}" && git rev-parse --show-toplevel)
 here=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=scripts/harness-lib.sh
 . "$here/harness-lib.sh"
 
 base=$(base_commit)
-[ -n "$base" ] || exit 0
+if [ -z "$base" ]; then
+  if [ "$(conf mode report)" = enforce ] && base_expected; then
+    echo "check-invariant-change: the integration branch $(conf base_branch main) is not in this clone, so nothing was compared; fetch it (git fetch origin $(conf base_branch main))"
+    exit 1
+  fi
+  echo "check-invariant-change: no integration branch to compare with; nothing was compared"
+  exit 0
+fi
 
 # section COMMIT: print the Hard constraints section of AGENTS.md at COMMIT.
 section() {

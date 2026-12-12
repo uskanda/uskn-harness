@@ -4,6 +4,9 @@
 # Findings need fixing; notes inform the owner. `report` mode never fails on findings; `enforce` fails on any.
 # Usage: check-change.sh [repo-dir]
 set -eu
+# A hook's environment names the hook's repository (GIT_DIR and its relatives); drop it, so git looks at the paths given.
+# shellcheck disable=SC2046
+unset $(git rev-parse --local-env-vars)
 root=$(cd "${1:-.}" && git rev-parse --show-toplevel)
 here=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=scripts/harness-lib.sh
@@ -25,7 +28,11 @@ test_command=$(conf test_command sh)
 
 base=$(base_commit)
 if [ -z "$base" ]; then
-  echo "$NAME: no integration branch to compare with; nothing to check"
+  if [ "$mode" = enforce ] && base_expected; then
+    echo "$NAME: the integration branch $(conf base_branch main) is not in this clone, so nothing was compared; fetch it (git fetch origin $(conf base_branch main))"
+    exit 1
+  fi
+  echo "$NAME: no integration branch to compare with; nothing was compared"
   exit 0
 fi
 head=$(git -C "$root" rev-parse HEAD)
@@ -49,9 +56,15 @@ classify() {
   fi
 }
 
+# Paths are read one per line and printed as they are, so a path with spaces or non-ASCII letters stays whole.
+g() { git -C "$root" -c core.quotePath=false "$@"; }
+# paths_of COMMIT: the paths COMMIT changes.
+paths_of() { g diff-tree --no-commit-id --name-only -r --no-renames "$1"; }
+
 # The change: every path that differs between the base and HEAD.
-git -C "$root" diff --name-status --no-renames "$base" "$head" >"$work/diff"
-code_changed=no tests_changed=no
+g diff --name-status --no-renames "$base" "$head" >"$work/diff"
+# Removing a test needs a test or an exemption, as changing code does; it does not count as changing the tests.
+code_changed=no tests_changed=no test_removed=no
 : >"$work/tests" ; : >"$work/added-code"
 while IFS="$(printf '\t')" read -r status path; do
   kind=$(classify "$path")
@@ -61,14 +74,18 @@ while IFS="$(printf '\t')" read -r status path; do
       [ "$status" = A ] && printf '%s\n' "$path" >>"$work/added-code"
       ;;
     test)
-      tests_changed=yes
-      [ "$status" != D ] && printf '%s\n' "$path" >>"$work/tests"
+      if [ "$status" = D ]; then
+        test_removed=yes
+      else
+        tests_changed=yes
+        printf '%s\n' "$path" >>"$work/tests"
+      fi
       ;;
   esac
   if matches "$path" "$guarded_pat"; then note checker-changed "$path"; fi
 done <"$work/diff"
 
-if [ "$code_changed" = no ] && [ "$tests_changed" = no ]; then
+if [ "$code_changed" = no ] && [ "$tests_changed" = no ] && [ "$test_removed" = no ]; then
   echo "$NAME: documents only; nothing to check"
   exit 0
 fi
@@ -93,22 +110,27 @@ while read -r line; do
   fi
 done <"$work/exempts"
 
-if [ "$code_changed" = yes ] && [ "$tests_changed" = no ] && [ "$exempt" = no ]; then
-  finding no-test "the code changed and no test did"
+if [ "$tests_changed" = no ] && [ "$exempt" = no ]; then
+  if [ "$code_changed" = yes ]; then
+    finding no-test "the code changed and no test did"
+  else
+    finding no-test "a test was removed and no test changed"
+  fi
 fi
 
 # The red commit: the last commit that changes only tests, before the first commit that changes code.
 red=
 for c in $(git -C "$root" rev-list --reverse --no-merges "$range"); do
   only_tests=yes any=no has_code=no
-  for path in $(git -C "$root" diff-tree --no-commit-id --name-only -r --no-renames "$c"); do
+  paths_of "$c" >"$work/paths"
+  while IFS= read -r path; do
     any=yes
     case $(classify "$path") in
       test) ;;
       code) has_code=yes; only_tests=no ;;
       *) only_tests=no ;;
     esac
-  done
+  done <"$work/paths"
   [ "$has_code" = yes ] && break
   [ "$any" = yes ] && [ "$only_tests" = yes ] && red=$c
 done
@@ -118,55 +140,70 @@ done
 if [ -n "$red" ]; then
   for c in $(git -C "$root" rev-list --no-merges "$red..$head"); do
     if [ -n "$(trailers "$c^!" Test-Amend)" ]; then
-      for path in $(git -C "$root" diff-tree --no-commit-id --name-only -r --no-renames "$c"); do
-        [ "$(classify "$path")" = test ] && printf '%s\n' "$path" >>"$work/amended"
-      done
+      paths_of "$c" >"$work/paths"
+      while IFS= read -r path; do
+        if [ "$(classify "$path")" = test ]; then printf '%s\n' "$path" >>"$work/amended"; fi
+      done <"$work/paths"
     fi
   done
   sort -u "$work/amended" -o "$work/amended"
-  while read -r path; do note test-amend "$path"; done <"$work/amended"
+  while IFS= read -r path; do note test-amend "$path"; done <"$work/amended"
 elif [ "$code_changed" = yes ]; then
   note no-red-commit "the change has no commit that changes only tests before the code"
 fi
 
-# Build the trees in temporary clones. After: HEAD, with the red commit's tests restored.
+# Build the trees in temporary clones. After: HEAD, with every test the change had touched by the red commit
+# restored to its version there: a test loosened or removed later is run as the red commit left it.
 clone() {
   git clone -q --shared --no-checkout "$root" "$1"
   git -C "$1" -c advice.detachedHead=false checkout -q --detach "$2"
 }
 clone "$work/after" "$head"
 if [ -n "$red" ]; then
-  for path in $(git -C "$root" diff-tree --no-commit-id --name-only -r --no-renames "$red"); do
-    grep -qxF "$path" "$work/amended" && continue
+  g diff --name-only --no-renames "$base" "$red" >"$work/paths"
+  while IFS= read -r path; do
+    [ "$(classify "$path")" = test ] || continue
+    grep -qxF -- "$path" "$work/amended" && continue
     git -C "$root" cat-file -e "$red:$path" 2>/dev/null || continue
     git -C "$work/after" checkout -q "$red" -- "$path"
-    grep -qxF "$path" "$work/tests" || printf '%s\n' "$path" >>"$work/tests"
-  done
+    grep -qxF -- "$path" "$work/tests" || printf '%s\n' "$path" >>"$work/tests"
+  done <"$work/paths"
 fi
 # Before: the base, with the change's tests as they stand in the after tree.
 clone "$work/before" "$base"
-while read -r path; do
+while IFS= read -r path; do
   mkdir -p "$work/before/$(dirname "$path")"
   cp "$work/after/$path" "$work/before/$path"
 done <"$work/tests"
 
+# Tests run as scripts/run-tests.sh runs them: with an empty user layer (INV-10), and with a temporary folder of
+# their own, removed with what they left there.
 run_in() {
-  (cd "$1" && sh -c "$test_command \"\$1\"" test "$2") >"$work/run.log" 2>&1
+  rm -rf "${work:?}/home" "${work:?}/tmp"
+  mkdir "$work/home" "$work/tmp"
+  (cd "$1" && unset XDG_CONFIG_HOME CLAUDE_CONFIG_DIR && HOME="$work/home" TMPDIR="$work/tmp" sh -c "$test_command \"\$1\"" test "$2") >"$work/run.log" 2>&1
 }
 mentions_added_code() {
-  while read -r code; do
-    grep -qF "$code" "$1" && return 0
-    grep -qF "$(basename "$code")" "$1" && return 0
+  while IFS= read -r code; do
+    grep -qF -- "$code" "$1" && return 0
+    grep -qF -- "$(basename "$code")" "$1" && return 0
   done <"$work/added-code"
   return 1
 }
 
-while read -r t; do
+while IFS= read -r t; do
   matches "$t" "$run_pat" || continue
-  if run_in "$work/after" "$t"; then after=pass; else after=fail; fi
+  if run_in "$work/after" "$t"; then
+    after=pass
+  else
+    after=fail
+    cp "$work/run.log" "$work/after.log"
+  fi
   if run_in "$work/before" "$t"; then before=pass; else before=fail; fi
   if [ "$after" = fail ]; then
     finding fails-after "$t"
+    # Keep the end of the failing run, to print under the finding.
+    tail -n 20 "$work/after.log" >"$work/tail.$(wc -l <"$work/findings" | tr -d ' ')"
   elif [ "$before" = pass ]; then
     finding passes-before "$t"
   elif mentions_added_code "$work/after/$t"; then
@@ -175,7 +212,12 @@ while read -r t; do
 done <"$work/tests"
 
 # Report, record the counts, and decide.
-while IFS="$(printf '\t')" read -r kind detail; do echo "finding $kind: $detail"; done <"$work/findings"
+i=0
+while IFS="$(printf '\t')" read -r kind detail; do
+  i=$((i + 1))
+  echo "finding $kind: $detail"
+  if [ -f "$work/tail.$i" ]; then sed 's/^/  | /' "$work/tail.$i"; fi
+done <"$work/findings"
 while IFS="$(printf '\t')" read -r kind detail; do echo "note $kind: $detail"; done <"$work/notes"
 cut -f1 "$work/findings" "$work/notes" | sort | uniq -c | while read -r n kind; do
   sh "$here/record-outcome.sh" "$NAME" "$kind" "$n"
