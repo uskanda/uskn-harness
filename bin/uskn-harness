@@ -1,8 +1,11 @@
 #!/bin/sh
 # uskn-harness: commands a person runs from a clone of this repository.
-#   install [--dry-run] [--adopt]   put the user layer's settings, instructions, external skills, and tools in place
-#   init [--unattended yes|no] [--protected yes|no] [--checks yes|no]
+#   install [--dry-run] [--adopt] [--yes]
+#                                   put the user layer's settings, instructions, external skills, and tools in place
+#   init [--unattended yes|no] [--protected yes|no] [--checks yes|no] [--yes]
 #                                   put the chosen templates and checks in the product repository here
+#                                   Both show what they would write, then ask at a terminal; away from one, they
+#                                   write only with --yes.
 #   doctor                          report what is missing or stale in the user layer and the repository here
 #   untrusted [claude arguments...] start Claude Code in the `untrusted` sandbox tier
 # USKN_HARNESS_VERSIONS names another version list (for tests); the default is the clone's versions.txt.
@@ -17,8 +20,8 @@ CHECK_FILES="harness-lib.sh check-invariants.sh check-invariant-change.sh check-
 behaviors.sh check-decisions.sh check-plans.sh"
 
 usage() {
-  echo "usage: uskn-harness install [--dry-run] [--adopt]" >&2
-  echo "       uskn-harness init [--unattended yes|no] [--protected yes|no] [--checks yes|no]" >&2
+  echo "usage: uskn-harness install [--dry-run] [--adopt] [--yes]" >&2
+  echo "       uskn-harness init [--unattended yes|no] [--protected yes|no] [--checks yes|no] [--yes]" >&2
   echo "       uskn-harness doctor" >&2
   echo "       uskn-harness untrusted [claude arguments...]" >&2
   exit 2
@@ -27,6 +30,23 @@ usage() {
 new_work() {
   work=$(mktemp -d "${TMPDIR:-/tmp}/uskn-harness.XXXXXX")
   trap 'rm -rf "$work"' EXIT INT TERM
+}
+
+# confirm: a person agrees to the writes just shown. At a terminal, ask; away from one, only --yes agrees, so a
+# run nobody watches writes nothing by default.
+confirm() {
+  [ "$yes" = yes ] && return 0
+  if [ -t 0 ]; then
+    printf '%s: write these changes? [y/N] ' "$cmd" >&2
+    read -r _answer || _answer=
+    case $_answer in
+      y | Y | yes) return 0 ;;
+    esac
+    echo "$cmd: nothing written" >&2
+    return 1
+  fi
+  echo "$cmd: not at a terminal, so nothing was written; run it at a terminal, or pass --yes after reading the changes above" >&2
+  return 1
 }
 
 # put SRC REL: stage SRC as the user-layer file REL.
@@ -70,12 +90,124 @@ is_managed() {
   [ -f "$state/managed" ] && grep -qxF -- "$1" "$state/managed"
 }
 
+# json_paths FILE: print one line per scalar value of a JSON file, `path=value`. Keys join with `.`, an array
+# element adds `[]`.
+json_paths() {
+  awk '
+    BEGIN { RS = "\001" }
+    {
+      s = $0; n = length(s); i = 1; depth = 0
+      while (i <= n) {
+        c = substr(s, i, 1)
+        if (c == "{") { depth++; kind[depth] = "o"; key[depth] = ""; expect[depth] = "key"; i++; continue }
+        if (c == "[") { depth++; kind[depth] = "a"; key[depth] = "[]"; i++; continue }
+        if (c == "}" || c == "]") { depth--; i++; continue }
+        if (c == ",") { if (kind[depth] == "o") expect[depth] = "key"; i++; continue }
+        if (c == ":") { expect[depth] = "value"; i++; continue }
+        if (c ~ /[ \t\r\n]/) { i++; continue }
+        if (c == "\"") {
+          v = ""; i++
+          while (i <= n) {
+            c = substr(s, i, 1)
+            if (c == "\\") { v = v substr(s, i + 1, 1); i += 2; continue }
+            if (c == "\"") { i++; break }
+            v = v c; i++
+          }
+          if (kind[depth] == "o" && expect[depth] == "key") { key[depth] = v; continue }
+          emit(v); continue
+        }
+        v = ""
+        while (i <= n) {
+          c = substr(s, i, 1)
+          if (c ~ /[,}\] \t\r\n]/) break
+          v = v c; i++
+        }
+        emit(v)
+      }
+    }
+    function emit(v,   p, d) {
+      p = ""
+      for (d = 1; d <= depth; d++) {
+        if (kind[d] == "a") p = p "[]"
+        else p = p (p == "" ? "" : ".") key[d]
+      }
+      print p "=" v
+    }
+  ' "$1"
+}
+
+# settings_same TARGET STAGED: every top-level key of STAGED holds the same values in TARGET. Keys only TARGET
+# holds are not compared: Claude Code writes its own there, such as enabledPlugins when a plugin is installed.
+settings_same() {
+  json_paths "$2" | sort >"$work/want"
+  sed 's/[^A-Za-z0-9_-].*//' "$work/want" | sort -u >"$work/keys"
+  json_paths "$1" 2>/dev/null | awk '
+    NR == FNR { want[$0] = 1; next }
+    { key = $0; sub(/[^A-Za-z0-9_-].*/, "", key); if (key in want) print }
+  ' "$work/keys" - | sort >"$work/have"
+  cmp -s "$work/want" "$work/have"
+}
+
+# same_content TARGET STAGED REL: TARGET already holds what install places as REL.
+same_content() {
+  case $3 in
+    settings.json | */settings.json) settings_same "$1" "$2" ;;
+    *) cmp -s "$1" "$2" ;;
+  esac
+}
+
+# missing_settings TEMPLATE FILE: print the `path=value` lines of TEMPLATE that FILE lacks.
+missing_settings() {
+  json_paths "$2" 2>/dev/null >"$work/has"
+  json_paths "$1" | while IFS= read -r _line; do
+    grep -qxF -- "$_line" "$work/has" || printf '%s\n' "$_line"
+  done
+}
+
+# The checksum install recorded when it last wrote REL, and recording it.
+recorded_sum() {
+  [ -f "$state/sums" ] || return 0
+  awk -F '\t' -v r="$1" '$1 == r { print $2 }' "$state/sums"
+}
+
+record_sum() {
+  _new=$(cksum <"$2")
+  [ "$(recorded_sum "$1")" = "$_new" ] && return 0
+  mkdir -p "$state"
+  {
+    if [ -f "$state/sums" ]; then awk -F '\t' -v r="$1" '$1 != r' "$state/sums"; fi
+    printf '%s\t%s\n' "$1" "$_new"
+  } >"$work/sums"
+  cp "$work/sums" "$state/sums"
+}
+
+# untouched REL: the managed file REL is as install left it. A user layer written before checksums were recorded
+# has none; its managed files count as untouched once, and the run records their checksums.
+untouched() {
+  is_managed "$1" || return 1
+  [ -f "$state/sums" ] || return 0
+  [ "$(recorded_sum "$1")" = "$(cksum <"$claude_dir/$1")" ]
+}
+
+# linked REL: REL, or a folder between ~/.claude and REL, is a symbolic link, so writing REL would write elsewhere.
+linked() {
+  _p=$1
+  while :; do
+    [ -L "$claude_dir/$_p" ] && return 0
+    case $_p in
+      */*) _p=${_p%/*} ;;
+      *) return 1 ;;
+    esac
+  done
+}
+
 install() {
-  dry=no adopt=no
+  dry=no adopt=no yes=no
   for a in "$@"; do
     case $a in
       --dry-run) dry=yes ;;
       --adopt) adopt=yes ;;
+      --yes) yes=yes ;;
       *) usage ;;
     esac
   done
@@ -85,42 +217,94 @@ install() {
 
   : >"$work/changes"
   conflicts=0
+  conflict() {
+    echo "conflict: $1"
+    conflicts=$((conflicts + 1))
+  }
   (cd "$work/stage" && find . -type f | sed 's|^\./||' | sort) >"$work/files"
   while read -r rel; do
     target="$claude_dir/$rel"
-    if [ ! -e "$target" ]; then
+    if linked "$rel"; then
+      conflict "$rel is, or lies under, a symbolic link; left as is (remove the link to let install place the file)"
+    elif [ ! -e "$target" ]; then
       diff -u -L /dev/null -L "b/$rel" /dev/null "$work/stage/$rel" || true
       echo "new $rel" >>"$work/changes"
-    elif cmp -s "$target" "$work/stage/$rel"; then
-      continue
-    elif is_managed "$rel"; then
+    elif same_content "$target" "$work/stage/$rel" "$rel"; then
+      if is_managed "$rel" && cmp -s "$target" "$work/stage/$rel"; then echo "keep $rel" >>"$work/changes"; fi
+    elif untouched "$rel"; then
       diff -u -L "a/$rel" -L "b/$rel" "$target" "$work/stage/$rel" || true
       echo "update $rel" >>"$work/changes"
     elif [ "$adopt" = yes ]; then
       diff -u -L "a/$rel" -L "b/$rel" "$target" "$work/stage/$rel" || true
       echo "adopt $rel" >>"$work/changes"
+    elif is_managed "$rel"; then
+      conflict "$rel was changed after uskn-harness installed it; left as is (install --adopt backs it up and overwrites it)"
     else
-      echo "conflict: $rel is not managed by uskn-harness; left as is (install --adopt backs it up and takes it over)"
-      conflicts=$((conflicts + 1))
+      conflict "$rel is not managed by uskn-harness; left as is (install --adopt backs it up and takes it over)"
     fi
   done <"$work/files"
 
+  # Managed files this run does not place: a skill that left the version list, or a file its source dropped.
+  if [ -f "$state/managed" ]; then
+    while read -r rel; do
+      grep -qxF -- "$rel" "$work/files" && continue
+      if linked "$rel"; then
+        conflict "$rel is, or lies under, a symbolic link; left as is"
+      elif [ ! -e "$claude_dir/$rel" ]; then
+        echo "forget $rel" >>"$work/changes"
+      elif untouched "$rel"; then
+        echo "will remove: $rel (uskn-harness no longer places it)"
+        echo "remove $rel" >>"$work/changes"
+      else
+        conflict "$rel is no longer placed by uskn-harness and was changed after it was installed; left as is"
+      fi
+    done <"$state/managed"
+  fi
+
+  sh "$root/scripts/setup.sh" "$list" "$state/tools" user --dry-run >"$work/tools"
+  cat "$work/tools"
   if [ "$dry" = yes ]; then
-    sh "$root/scripts/setup.sh" "$list" "$state/tools" user --dry-run
     [ "$conflicts" -eq 0 ]
     return
+  fi
+  # Nothing to write: the files are in place and the tools are those of the last run.
+  if [ -s "$work/tools" ] || grep -qv '^keep ' "$work/changes"; then
+    confirm || exit 1
   fi
 
   while read -r how rel; do
     target="$claude_dir/$rel"
-    if [ "$how" = adopt ]; then
-      backup="$target.backup-$(date +%Y%m%d%H%M%S)"
-      cp -p "$target" "$backup"
-      echo "backed up: $rel -> $backup"
-    fi
+    case $how in
+      keep)
+        record_sum "$rel" "$target"
+        continue
+        ;;
+      remove | forget)
+        if [ "$how" = remove ]; then
+          rm -f "$target"
+          # Folders the removal left empty, up to ~/.claude.
+          dir=$(dirname "$target")
+          while [ "$dir" != "$claude_dir" ] && rmdir "$dir" 2>/dev/null; do dir=$(dirname "$dir"); done
+          echo "removed: $rel"
+        fi
+        grep -vxF -- "$rel" "$state/managed" >"$work/managed" || true
+        cp "$work/managed" "$state/managed"
+        if [ -f "$state/sums" ]; then
+          awk -F '\t' -v r="$rel" '$1 != r' "$state/sums" >"$work/sums"
+          cp "$work/sums" "$state/sums"
+        fi
+        continue
+        ;;
+      adopt)
+        backup="$target.backup-$(date +%Y%m%d%H%M%S)"
+        cp -p "$target" "$backup"
+        echo "backed up: $rel -> $backup"
+        ;;
+    esac
     mkdir -p "$(dirname "$target")" "$state"
     cp "$work/stage/$rel" "$target"
     is_managed "$rel" || echo "$rel" >>"$state/managed"
+    record_sum "$rel" "$target"
     echo "installed: $rel"
   done <"$work/changes"
 
@@ -150,8 +334,13 @@ yes_no() {
 }
 
 init() {
-  unattended='' protected='' checks=''
+  unattended='' protected='' checks='' yes=no
   while [ $# -gt 0 ]; do
+    if [ "$1" = --yes ]; then
+      yes=yes
+      shift
+      continue
+    fi
     [ $# -ge 2 ] || usage
     case $1 in
       --unattended) unattended=$(yes_no "$2") ;;
@@ -171,15 +360,13 @@ init() {
   new_work
   : >"$work/items"
   if [ "$unattended" = yes ]; then
-    echo "$root/templates/product/.githooks/pre-push .githooks/pre-push" >>"$work/items"
+    # Without branch protection, the hook also stops a cloud session's push to the integration branch.
     if [ "$protected" = yes ]; then
-      t="$root/templates/product"
+      echo "$root/templates/product/.githooks/pre-push .githooks/pre-push" >>"$work/items"
     else
-      t="$root/templates/product-unprotected"
+      echo "$root/templates/product-unprotected/.githooks/pre-push .githooks/pre-push" >>"$work/items"
     fi
-    (cd "$t" && find .claude -type f | sort) | while read -r rel; do
-      echo "$t/$rel $rel"
-    done >>"$work/items"
+    echo "$root/templates/product/.claude/settings.json .claude/settings.json" >>"$work/items"
   fi
   if [ "$checks" = yes ]; then
     for f in $CHECK_FILES; do
@@ -198,6 +385,20 @@ init() {
         echo "  $rel"
       fi
     done <"$work/items"
+    # Settings the repository already has are left as they are; say what the template would add to them.
+    while read -r src rel; do
+      [ "$rel" = .claude/settings.json ] && [ -f "$top/$rel" ] || continue
+      missing_settings "$src" "$top/$rel" >"$work/missing"
+      if [ -s "$work/missing" ]; then
+        echo "init: $rel exists and lacks these settings of the template; add them by hand (the template: $src):"
+        sed 's/^/  /' "$work/missing"
+      fi
+    done <"$work/items"
+    pending=no
+    while read -r src rel; do
+      [ -e "$top/$rel" ] || pending=yes
+    done <"$work/items"
+    if [ "$pending" = yes ]; then confirm || exit 1; fi
     while read -r src rel; do
       [ -e "$top/$rel" ] && continue
       mkdir -p "$(dirname "$top/$rel")"
@@ -250,7 +451,8 @@ doctor() {
   # What init placed, against this clone's templates and checks.
   if [ -f "$top/.githooks/pre-push" ]; then
     cmp -s "$top/.githooks/pre-push" "$root/templates/product/.githooks/pre-push" ||
-      report "stale: .githooks/pre-push differs from the template; compare it with uskn-harness's"
+      cmp -s "$top/.githooks/pre-push" "$root/templates/product-unprotected/.githooks/pre-push" ||
+      report "stale: .githooks/pre-push differs from the templates; compare it with uskn-harness's"
     [ "$(git -C "$top" config core.hooksPath 2>/dev/null || true)" = .githooks ] ||
       report "the pre-push hook is not enabled in this clone (run: git config core.hooksPath .githooks)"
   fi
@@ -259,13 +461,38 @@ doctor() {
       report "stale: scripts/harness/$f differs from uskn-harness's"
     fi
   done
+  new_work
+  # The settings beside the hook hold the template's settings; the repository may hold more of its own.
+  if [ -f "$top/.githooks/pre-push" ] && [ -f "$top/.claude/settings.json" ]; then
+    template="$root/templates/product"
+    missing_settings "$template/.claude/settings.json" "$top/.claude/settings.json" >"$work/missing"
+    while IFS= read -r line; do
+      report "stale: .claude/settings.json lacks a setting of the template: $line"
+    done <"$work/missing"
+  fi
+
+  # Claude Code reads AGENTS.md only when no CLAUDE.md of a project counts: none in the repository's folder or
+  # above it. The user layer's ~/.claude/CLAUDE.md does not count; a CLAUDE.md that imports AGENTS.md is fine.
+  if [ -f "$top/AGENTS.md" ]; then
+    dir=$top
+    while :; do
+      for f in CLAUDE.md .claude/CLAUDE.md CLAUDE.local.md; do
+        [ -f "$dir/$f" ] || continue
+        [ "$dir/$f" = "$claude_dir/CLAUDE.md" ] && continue
+        grep -q '@AGENTS\.md' "$dir/$f" && continue
+        report "AGENTS.md is not read: Claude Code reads $dir/$f in its place"
+      done
+      [ "$dir" = / ] && break
+      dir=$(dirname "$dir")
+    done
+  fi
 
   # The user layer, against what install places now.
-  new_work
   stage_settings
   (cd "$work/stage" && find . -type f | sed 's|^\./||' | sort) | while read -r rel; do
-    cmp -s "$claude_dir/$rel" "$work/stage/$rel" ||
+    if [ ! -f "$claude_dir/$rel" ] || ! same_content "$claude_dir/$rel" "$work/stage/$rel" "$rel"; then
       echo "doctor: user layer: ~/.claude/$rel differs from what uskn-harness install places"
+    fi
   done >"$work/user"
   if [ -s "$work/user" ]; then
     cat "$work/user"
@@ -279,16 +506,31 @@ doctor() {
 }
 
 untrusted() {
-  # Credentials stay out of the session: tokens the scrub keeps, and the scrub for the rest.
-  unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN GITLAB_TOKEN
-  CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1
-  export CLAUDE_CODE_SUBPROCESS_ENV_SCRUB
+  # The tier's settings are read from this clone; start only when they are the committed ones, so an edit left in
+  # the working tree cannot loosen the session unnoticed.
+  if ! git -C "$root" ls-files --error-unmatch tiers/untrusted/settings.json >/dev/null 2>&1 ||
+    ! git -C "$root" diff --quiet HEAD -- tiers/untrusted/settings.json 2>/dev/null; then
+    echo "untrusted: tiers/untrusted/settings.json is not as committed in this clone; not starting (commit or restore it)" >&2
+    exit 1
+  fi
   # An empty --setting-sources loads neither the user layer nor the settings of the repository under study;
   # safe mode keeps skills, plugins, hooks, MCP servers, and CLAUDE.md files out. The tier's settings come by
   # --settings, which also makes its sandbox admin-required.
-  exec claude --safe-mode --setting-sources "$SOURCES" --settings "$root/tiers/untrusted/settings.json" "$@"
+  set -- claude --safe-mode --setting-sources "$SOURCES" --settings "$root/tiers/untrusted/settings.json" "$@"
+  # Credentials stay out of the session: only the variables named here reach it, so a token exported under any
+  # name is left behind, and the scrub covers what Claude Code itself adds.
+  for v in $UNTRUSTED_ENV; do
+    eval "isset=\${$v+yes}; val=\${$v-}"
+    # shellcheck disable=SC2154
+    if [ "$isset" = yes ]; then set -- "$v=$val" "$@"; fi
+  done
+  exec env -i CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 "$@"
 }
 
+# The environment variables an untrusted session keeps: where things are, the terminal, the locale, and how to
+# reach the network.
+UNTRUSTED_ENV="HOME PATH USER LOGNAME SHELL TMPDIR TZ TERM COLORTERM TERM_PROGRAM LANG LC_ALL LC_CTYPE
+HTTP_PROXY HTTPS_PROXY NO_PROXY http_proxy https_proxy no_proxy SSL_CERT_FILE NODE_EXTRA_CA_CERTS"
 # The settings sources to load: none.
 SOURCES=
 [ $# -ge 1 ] || usage
