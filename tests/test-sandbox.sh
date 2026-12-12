@@ -169,6 +169,21 @@ untrusted_no_push_allowlist() {
   json_has "$s" 'permissions.deny[]' WebFetch
 }
 
+# A deny rule matches the whole command line, so a push inside `sh -c` slips past a rule that starts with `git`.
+untrusted_denies_wrapped_push() {
+  s=$UNTRUSTED
+  bash_denied "$s" "sh -c 'git push origin feature'"
+  bash_denied "$s" 'bash -c "git push --dry-run origin HEAD"'
+  bash_denied "$s" "cd repo && git push"
+  bash_denied "$s" "/usr/bin/git push origin feature"
+  bash_denied "$s" "sh -c 'git -C repo push'"
+  bash_denied "$s" "sh -c 'gh pr create --fill'"
+  bash_denied "$s" "bash -c 'gh -R owner/repo pr create'"
+  bash_denied "$s" "sh -c 'gh api repos/o/r/pulls -f title=x'"
+  fails bash_denied "$s" "sh -c 'git status'"
+  fails bash_denied "$s" "sh -c 'git pull'"
+}
+
 untrusted_hides_credentials() {
   for p in '~/.ssh/**' '~/.aws/**' '~/.config/gh/**' '~/.config/gcloud/**' '~/.azure/**' '~/.gnupg/**' \
     '~/.kube/**' '~/.docker/config.json' '~/.git-credentials' '~/.netrc' '~/.npmrc' '~/.pypirc' \
@@ -301,6 +316,7 @@ it "dev の設定は、接続先を制限しない" dev_network_open
 it "macOSの dev の設定は、手元のポートを開くことを許す" dev_local_binding
 it "uskn-harness untrusted の起動は、ユーザー層の設定を読み込まない" untrusted_skips_user_layer
 it "untrusted の設定は、pushとPRの作成を拒否し、接続先を許可の一覧に限る" untrusted_no_push_allowlist
+it "untrusted の設定は、sh -c などで包んだpushとPRの作成も拒否する" untrusted_denies_wrapped_push
 it "untrusted の設定は、認証情報の置き場の読み取りを拒否する" untrusted_hides_credentials
 it "uskn-harness untrusted の起動は、名前を挙げた環境変数だけを渡す" untrusted_passes_named_env_only
 it "uskn-harness untrusted の起動は、cloneの設定にコミットしていない書き換えがあるとき、起動しない" untrusted_refuses_edited_settings
