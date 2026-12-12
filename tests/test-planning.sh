@@ -165,6 +165,15 @@ skills_exist() {
   done
 }
 
+# macOS awk compares strings with strcoll, and the en_US.UTF-8 collation gives CJK letters no weight (issue #35).
+locale_independent() {
+  d=$(scratch)
+  write_table "$d/t.md" "$VERDICT" "| Q1 | 置き場 | A | 不変条件 | INV-01 |" "| Q2 | 名前 | B | 経緯 |  |"
+  LC_ALL=en_US.UTF-8 sh "$ROOT/scripts/check-decisions.sh" "$d/t.md"
+  write_table "$d/t.md" "$VERDICT" "| Q1 | 置き場 | A | 方針 |  |"
+  fails env LC_ALL=en_US.UTF-8 sh "$ROOT/scripts/check-decisions.sh" "$d/t.md"
+}
+
 it "決定の表の前に 判定： で始まる行が無いとき、検査が失敗する" verdict_required
 it "段が 不変条件、振る舞い、経緯 のどれでもない行があるとき、検査が失敗する" tier_closed
 it "段が 経緯 の行は、参照が空でも合格になる" history_needs_no_ref
@@ -178,4 +187,5 @@ it "plans/ の直下か plans/done/ の直下の計画のフォルダーに決�
 it "AGENTS.md に Planning convention: の行があるリポジトリでは、plans/ の検査は何も確かめずに合格する" own_convention_skips
 it "/ok のスキルは、モデルからは呼び出せない設定になっている" ok_not_model_invocable
 it "/spec のスキルと /ok のスキルがある" skills_exist
+it "ロケールが en_US.UTF-8 でも、決定の表の検査は段と参照の列を読み違えない" locale_independent
 finish
