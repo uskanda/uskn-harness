@@ -180,6 +180,25 @@ plugin_keys_survive() {
   grep -q enabledPlugins "$(C settings.json)"
 }
 
+# What a person adds inside the keys the harness places: more rules, and settings of their own.
+person_adds_settings() {
+  sed -e 's/"deny": \[/"defaultMode": "auto", "deny": [ "Bash(mine *)",/' \
+    -e 's/"enabled": true,/"enabled": true, "excludedCommands": [ "git" ],/' "$1" >"$W/new"
+  cp "$W/new" "$1"
+}
+
+person_additions_kept() {
+  setup_env
+  install >/dev/null
+  person_adds_settings "$(C settings.json)"
+  grep -q 'Bash(mine \*)' "$(C settings.json)"
+  grep -q excludedCommands "$(C settings.json)"
+  before=$(layer_state)
+  install >"$W/out"
+  fails grep -q -e '^conflict' -e '^installed' -e '^+++ ' "$W/out"
+  test "$(layer_state)" = "$before"
+}
+
 changed_managed_file_is_conflict() {
   setup_env
   install >/dev/null
@@ -274,6 +293,7 @@ it "INV-11：install は、置き先がリンクのとき、リンク先を書�
 it "INV-11：install は、置き先までのフォルダーがリンクのとき、リンク先へ書かず、衝突として知らせる" linked_folder_untouched
 it "INV-11：install は、端末でなく --yes も無いとき、差分を出力して何も書かない" needs_a_person
 it "install は、プラグインの導入で設定に足されたキーを残し、ハーネスの置くキーが同じなら何も変えない" plugin_keys_survive
+it "install は、ハーネスの置くキーの中に人が足した設定を残し、ハーネスの設定がそろっていれば衝突にしない" person_additions_kept
 it "install は、版の一覧から外れた外部のスキルを、消す前に示してから消す" dropped_skill_removed
 it "install を2回続けて実行すると、2回目は何も変えない" second_run_changes_nothing
 it "install は、dev の設定、untrusted の設定、共通の指示、版の一覧にある外部のスキルを置く" places_everything
