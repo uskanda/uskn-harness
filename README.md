@@ -80,6 +80,7 @@ pre-pushのhookは `make verify-fast` を先に実行し、通ったら `make ve
 `make verify-fast` が無いリポジトリでは、`make verify` だけを実行する。
 `.claude/settings.json` は、エージェントの `git push --no-verify` を拒否する。所有者が端末で打つpushは止めない。
 `--no-verif` のような省略形と、`core.hooksPath` を書き換えてhookを外す書き方も拒否する。
+hookのファイルそのものの、エージェントによる編集も拒否する。
 拒否の規則は、コマンドの書き方に対して働く。`sh -c` の中に書いたpushのような、ほかの書き方までは止めない。この残りは受け入れる。
 
 hookが検査するのは作業ツリーである。pushするコミットが `HEAD` と違うときと、コミットしていない変更があるときは、hookがそのことを知らせる。

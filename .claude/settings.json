@@ -6,6 +6,7 @@
       "Bash(git push *--no-v*)",
       "Bash(git * push *--no-v*)",
       "Bash(*core.hooksPath*)",
+      "Edit(./.githooks/**)",
       "Edit(./.claude/settings.json)",
       "Edit(./.claude/settings.local.json)",
       "Edit(~/.claude/settings.json)",
