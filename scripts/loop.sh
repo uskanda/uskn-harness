@@ -1,0 +1,325 @@
+#!/bin/sh
+# The improvement loops (README「改善のループ」). A person's scheduler starts `loop.sh run` once a day, in the
+# clone the loops work on. This script is the start command: it alone pushes and writes to GitHub, with the
+# person's credentials; the agents it starts have none (scripts/loop-agent.sh).
+# INV-12: nothing here applies a change. A change goes out as a draft pull request with its eval results, a report
+# without a change as an issue, and the one reference moved is `stable`, to a commit that passed the evals.
+# Usage: loop.sh run                     one daily run of every loop
+#        loop.sh push COMMIT REF         push COMMIT to REF; only refs/heads/loop/* and refs/heads/stable
+#        loop.sh advance COMMIT          move stable to COMMIT; only with the record of a pass
+#        loop.sh stale [VERSIONS]        print the entries of the version list checked more than 90 days ago
+#        loop.sh old-assumptions VERSION [FILE]   print the assumptions checked on an older Claude Code
+#        loop.sh remeasure COMMIT        print the results of leaving each part out, and the retirement proposals
+#   USKN_LOOP_GH     the GitHub CLI (default: gh)
+#   USKN_LOOP_REPO   owner/name on GitHub (default: read from the remote origin)
+#   USKN_EVAL_REPO   where the eval tasks are cloned from (default: origin's address with -evals added)
+#   USKN_EVAL_TASKS  a checkout of the eval tasks to use as it is
+#   USKN_LOOP_TODAY  today's date, YYYY-MM-DD (default: the clock's)
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=scripts/loop-lib.sh
+. "$here/loop-lib.sh"
+# The loops run on the Claude subscription: no API key is in the environment of anything started from here.
+unset ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN CLAUDE_API_KEY
+gh=${USKN_LOOP_GH:-gh}
+today=${USKN_LOOP_TODAY:-$(date -u +%Y-%m-%d)}
+STALE_DAYS=90
+
+usage() {
+  sed -n '7,12p' "$0" | sed 's/^# //' >&2
+  exit 2
+}
+
+say() {
+  echo "loop: $*" >&2
+}
+
+repo_slug() {
+  if [ -n "${USKN_LOOP_REPO:-}" ]; then
+    echo "$USKN_LOOP_REPO"
+  else
+    git -C "$root" remote get-url origin | sed -n 's|.*github\.com[:/]\(.*\)$|\1|p' | sed 's|\.git$||'
+  fi
+}
+
+# push COMMIT REF: the only push in the loops.
+push() {
+  case $2 in
+    refs/heads/stable | refs/heads/loop/?*) ;;
+    *) say "refusing to push to $2: only refs/heads/loop/* and refs/heads/stable"; return 1 ;;
+  esac
+  git check-ref-format "$2" || { say "refusing to push to $2: not a reference name"; return 1; }
+  commit=$(git -C "$root" rev-parse --verify --quiet "$1^{commit}") || { say "$1 is not a commit"; return 1; }
+  # The pre-push hook verifies the working tree, which is not what is pushed here.
+  git -C "$root" -c core.hooksPath=/dev/null push -q origin "$commit:$2"
+}
+
+advance() {
+  commit=$(git -C "$root" rev-parse --verify --quiet "$1^{commit}") || { say "$1 is not a commit"; return 1; }
+  if ! sh "$here/eval.sh" passed "$commit"; then
+    say "refusing to move stable to $commit: no record that it passed the evals"
+    return 1
+  fi
+  push "$commit" refs/heads/stable
+  say "stable is now $commit"
+}
+
+# issue TITLE BODY-FILE: a report without a change.
+issue() {
+  "$gh" issue create --repo "$(repo_slug)" --title "$1" --body-file "$2" >&2
+}
+
+# stale [VERSIONS]: print `name ref checked` for each entry checked more than STALE_DAYS days before today.
+stale() {
+  LC_ALL=C awk -v today="$today" -v limit="$STALE_DAYS" '
+    # Days since a fixed day, for a date of the proleptic Gregorian calendar.
+    function days(s,   y, m, d) {
+      y = substr(s, 1, 4) + 0; m = substr(s, 6, 2) + 0; d = substr(s, 9, 2) + 0
+      if (m <= 2) { y--; m += 12 }
+      return 365 * y + int(y / 4) - int(y / 100) + int(y / 400) + int((153 * (m - 3) + 2) / 5) + d
+    }
+    /^[ \t]*(#|$)/ { next }
+    NF == 7 && days(today) - days($5) > limit { print $2, $3, $5 }
+  ' "${1:-$root/versions.txt}"
+}
+
+# old_assumptions VERSION [FILE]: print a list item for each assumption checked on a version older than VERSION.
+old_assumptions() {
+  LC_ALL=C awk -F '|' -v now="$1" '
+    function trim(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
+    function rank(v,   p) { split(v, p, "."); return p[1] * 100000000 + p[2] * 10000 + p[3] }
+    /^\|/ {
+      rows++
+      if (rows <= 2) next
+      v = trim($3)
+      if (v ~ /^[0-9]+\.[0-9]+\.[0-9]+$/ && rank(v) < rank(now)) printf "- %s（確かめた版 %s）\n", trim($2), v
+    }
+  ' "${2:-$root/docs/assumptions.md}"
+}
+
+# ledger COMMIT: print `part<TAB>owner-mark` for each row of the commit's parts ledger.
+ledger() {
+  git -C "$root" show "$1:docs/parts.md" | LC_ALL=C awk -F '|' '
+    function trim(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
+    /^\| *`/ { part = trim($2); gsub(/`/, "", part); printf "%s\t%s\n", part, trim($6) }
+  '
+}
+
+remeasure() {
+  commit=$(git -C "$root" rev-parse --verify --quiet "$1^{commit}") || { say "$1 is not a commit"; return 1; }
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/uskn-remeasure.XXXXXX")
+  sh "$here/eval.sh" score "$commit" 1 >"$tmp/b1"
+  sh "$here/eval.sh" score "$commit" 2 >"$tmp/b2"
+  : >"$tmp/proposals"
+  echo "## 部品の測り直し"
+  echo
+  echo "- 対象：\`$commit\`"
+  echo "- 部品を1つずつ外し、課題ごとに3回実行した。外さない2回の実行の差が、ぶれの幅である。"
+  echo
+  echo "| 部品 | 外した結果（外す前→外した後） | 判定 | 所有者の指定 |"
+  echo "|---|---|---|---|"
+  ledger "$commit" >"$tmp/ledger"
+  tab=$(printf '\t')
+  while IFS=$tab read -r part kept; do
+    # A part that is not a path of the commit, such as a command, cannot be left out.
+    if ! git -C "$root" cat-file -e "$commit:$part" 2>/dev/null; then
+      echo "| \`$part\` | 外せない | 対象外 | $kept |"
+      continue
+    fi
+    sh "$here/eval.sh" score "$commit" 1 "$part" >"$tmp/c"
+    sh "$here/eval.sh" table "$tmp/b1" "$tmp/b2" "$tmp/c" >"$tmp/table"
+    detail=$(awk '{ printf "%s%s %s/3→%s/3", sep, $1, $2, $4; sep = "、" }' "$tmp/table")
+    verdict=差なし
+    if grep -q ' 改善$' "$tmp/table"; then verdict=改善; fi
+    if grep -q ' 悪化$' "$tmp/table"; then verdict=悪化; fi
+    echo "| \`$part\` | $detail | $verdict | $kept |"
+    # The owner's mark keeps a part out of the proposals; it is measured all the same.
+    if [ "$verdict" != 悪化 ] && [ -z "$kept" ]; then
+      echo "- \`$part\`：外しても、どの課題にもぶれの幅を超える悪化が無い" >>"$tmp/proposals"
+    fi
+  done <"$tmp/ledger"
+  echo
+  echo "## 退役の提案"
+  echo
+  if [ -s "$tmp/proposals" ]; then cat "$tmp/proposals"; else echo "提案は無い。"; fi
+  rm -rf "$tmp"
+}
+
+# probe_model: ask the agent for one word, and print the model that answered.
+probe_model() {
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/uskn-probe.XXXXXX")
+  mkdir "$tmp/work"
+  echo 'Reply with the word ok.' >"$tmp/prompt"
+  sh "$here/loop-agent.sh" "$tmp/work" "$tmp/prompt" >"$tmp/out" 2>/dev/null || true
+  sed -n 's/.*"modelUsage":{"\([^"]*\)".*/\1/p' "$tmp/out" | sed -n 1p
+  rm -rf "$tmp"
+}
+
+# follow STABLE OLD-KEY: the report for a new Claude Code version or model.
+follow() {
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/uskn-follow.XXXXXX")
+  sh "$here/eval.sh" score "$1" 1 >"$tmp/c"
+  old=$(printf '%s' "$2" | tr -c 'A-Za-z0-9.-' '_')
+  {
+    echo "Claude Codeの版かモデルが、前回の実行と違う。前回：$2　今回：$USKN_EVAL_KEY"
+    echo
+    echo "## 評価の結果"
+    echo
+    echo "- 対象：\`$1\`（今の \`stable\`）、課題ごとに3回"
+    echo
+    if [ -f "$state/evals/runs/$1.$old.1" ] && [ -f "$state/evals/runs/$1.$old.2" ]; then
+      echo "| 課題 | 前回 | 前回の2回目 | 今回 | ぶれの幅 | 判定 |"
+      echo "|---|---|---|---|---|---|"
+      sh "$here/eval.sh" table "$state/evals/runs/$1.$old.1" "$state/evals/runs/$1.$old.2" "$tmp/c" |
+        awk '{ printf "| %s | %s/3 | %s/3 | %s/3 | %d | %s |\n", $1, $2, $3, $4, $5, $6 }'
+    else
+      echo "前回の版とモデルでの記録が無いので、今回の結果だけを示す。"
+      echo
+      echo "| 課題 | 今回 |"
+      echo "|---|---|"
+      awk '{ printf "| %s | %s/3 |\n", $1, $2 }' "$tmp/c"
+    fi
+    echo
+    echo "## 確かめた版が今の版より古い前提"
+    echo
+    git -C "$root" show "$1:docs/assumptions.md" >"$tmp/assumptions"
+    old_assumptions "$version" "$tmp/assumptions" >"$tmp/old"
+    if [ -s "$tmp/old" ]; then cat "$tmp/old"; else echo "無い。"; fi
+  } >"$tmp/body"
+  issue "追随：Claude Code $version、モデル $model" "$tmp/body"
+  rm -rf "$tmp"
+}
+
+# versions MAIN STABLE: when the version list has stale entries, an agent updates them in a working tree of its
+# own. Its change goes out as a draft pull request with the eval results; no change, as an issue.
+versions() {
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/uskn-versions-loop.XXXXXX")
+  git -C "$root" show "$1:versions.txt" >"$tmp/versions.txt"
+  stale "$tmp/versions.txt" >"$tmp/stale"
+  if [ ! -s "$tmp/stale" ] || cmp -s "$tmp/stale" "$state/loop/versions-reported"; then
+    rm -rf "$tmp"
+    return 0
+  fi
+  {
+    echo "\`versions.txt\` の次の項目は、確かめた日付が${STALE_DAYS}日より古い（名前、参照、確かめた日付）。"
+    echo
+    sed 's/^/- /' "$tmp/stale"
+  } >"$tmp/body"
+  cat >"$tmp/prompt" <<EOF
+Update the stale entries of versions.txt in this repository. Read AGENTS.md first.
+These entries were last checked more than $STALE_DAYS days ago (name, ref, checked date):
+
+$(cat "$tmp/stale")
+
+For each one, find the newest release from its upstream, and update the entry's ref, checksum, and checked date
+(today is $today). Download and compute a checksum yourself; never copy one from a web page. When the newest
+release is the pinned one, update only the checked date. Edit files only; do not commit or push.
+EOF
+  wt=$tmp/tree
+  git -C "$root" worktree add -q --detach "$wt" "$1"
+  had_local=no
+  [ -e "$wt/.claude/settings.local.json" ] && had_local=yes
+  sh "$here/loop-agent.sh" "$wt" "$tmp/prompt" >"$tmp/agent.out" 2>&1 || true
+  if [ "$had_local" = no ]; then
+    rm -f "$wt/.claude/settings.local.json"
+    rmdir "$wt/.claude" 2>/dev/null || true
+  fi
+  git -C "$wt" add -A
+  if git -C "$wt" diff --cached --quiet; then
+    {
+      echo
+      echo "エージェントは変更を作らなかった。"
+    } >>"$tmp/body"
+    issue "版の更新：確かめた日付が${STALE_DAYS}日より古い項目" "$tmp/body"
+  else
+    git -C "$wt" commit -q --no-verify -m "版の一覧の、確かめた日付が${STALE_DAYS}日より古い項目を更新する
+
+版の更新のループが作った変更である。評価の結果はPRの本文にある。
+
+Test-Exempt: config: 版の一覧の値だけを変える"
+    commit=$(git -C "$wt" rev-parse HEAD)
+    sh "$here/eval.sh" compare "$commit" "$2" >"$tmp/report" || true
+    {
+      echo
+      cat "$tmp/report"
+    } >>"$tmp/body"
+    branch=loop/versions-$today
+    push "$commit" "refs/heads/$branch"
+    "$gh" pr create --draft --repo "$(repo_slug)" --base main --head "$branch" \
+      --title "版の更新：確かめた日付が${STALE_DAYS}日より古い項目" --body-file "$tmp/body" >&2
+  fi
+  git -C "$root" worktree remove --force "$wt"
+  mkdir -p "$state/loop"
+  cp "$tmp/stale" "$state/loop/versions-reported"
+  rm -rf "$tmp"
+}
+
+run() {
+  state_dir
+  mkdir -p "$state/loop"
+  if ! mkdir "$state/loop/lock" 2>/dev/null; then
+    say "another run holds $state/loop/lock"
+    return 1
+  fi
+  cleanup="$state/loop/lock"
+  trap 'rm -rf $cleanup' EXIT INT TERM
+
+  git -C "$root" fetch -q origin main stable
+  if [ -z "${USKN_EVAL_TASKS:-}" ]; then
+    tasks_repo=${USKN_EVAL_REPO:-$(git -C "$root" remote get-url origin | sed 's|\.git$||')-evals}
+    USKN_EVAL_TASKS=$(mktemp -d "${TMPDIR:-/tmp}/uskn-eval-tasks.XXXXXX")
+    cleanup="$cleanup $USKN_EVAL_TASKS"
+    git clone -q --depth 1 "$tasks_repo" "$USKN_EVAL_TASKS"
+  fi
+  export USKN_EVAL_TASKS
+
+  version=$("$claude" --version | awk '{ print $1 }')
+  model=$(probe_model)
+  [ -n "$model" ] || { say "the agent did not answer, so the model is unknown; is Claude Code signed in?"; return 1; }
+  USKN_EVAL_KEY="$version-$model"
+  export USKN_EVAL_KEY
+  prev_version=$(cat "$state/loop/claude-version" 2>/dev/null || true)
+  prev_model=$(cat "$state/loop/model" 2>/dev/null || true)
+
+  main=$(git -C "$root" rev-parse refs/remotes/origin/main)
+  stable=$(git -C "$root" rev-parse refs/remotes/origin/stable)
+
+  # A new commit on main is evaluated; stable moves to it when it passes.
+  if [ "$main" != "$stable" ]; then
+    if sh "$here/eval.sh" compare "$main" "$stable" >/dev/null; then
+      advance "$main"
+      stable=$main
+    else
+      say "main ($main) did not pass the evals; stable stays at $stable"
+    fi
+  fi
+
+  if [ -n "$prev_version" ] && { [ "$version" != "$prev_version" ] || [ "$model" != "$prev_model" ]; }; then
+    follow "$stable" "$prev_version-$prev_model"
+  fi
+
+  if [ -n "$prev_model" ] && [ "$model" != "$prev_model" ]; then
+    body=$(mktemp "${TMPDIR:-/tmp}/uskn-remeasure-body.XXXXXX")
+    cleanup="$cleanup $body"
+    remeasure "$stable" >"$body"
+    issue "部品の測り直し：モデル $model" "$body"
+  fi
+
+  versions "$main" "$stable"
+
+  echo "$version" >"$state/loop/claude-version"
+  echo "$model" >"$state/loop/model"
+}
+
+[ $# -ge 1 ] || usage
+cmd=$1
+shift
+case $cmd in
+  run) run ;;
+  push) [ $# -eq 2 ] || usage; push "$@" ;;
+  advance) [ $# -eq 1 ] || usage; advance "$@" ;;
+  stale) stale "$@" ;;
+  old-assumptions) [ $# -ge 1 ] || usage; old_assumptions "$@" ;;
+  remeasure) [ $# -eq 1 ] || usage; remeasure "$@" ;;
+  *) usage ;;
+esac

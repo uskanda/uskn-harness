@@ -1,0 +1,22 @@
+{
+  "permissions": {
+    "blockWritesOutsideWorkingDirectories": true,
+    "blockReadsOutsideWorkingDirectories": true,
+    "deny": [
+      "Bash(*git push*)",
+      "Bash(*git * push*)",
+      "Bash(*gh pr *)",
+      "Bash(*gh issue *)",
+      "Bash(*gh api*)",
+      "Read(~/.ssh/**)",
+      "Read(~/.config/gh/**)",
+      "Read(~/.git-credentials)",
+      "Read(~/.netrc)"
+    ]
+  },
+  "sandbox": {
+    "enabled": true,
+    "failIfUnavailable": true,
+    "allowUnsandboxedCommands": false
+  }
+}

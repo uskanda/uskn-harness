@@ -1,0 +1,162 @@
+#!/bin/sh
+# The evals (README「評価」): run every task three times on the parts of a commit, and compare with a base.
+# Usage: eval.sh score COMMIT SET [WITHOUT]   print `task passes` for one set of runs; kept, so asked once
+#        eval.sh compare COMMIT BASE          print the report; record pass or fail for COMMIT; exit 1 on fail
+#        eval.sh passed COMMIT                succeed when COMMIT has the record of a pass
+#        eval.sh report COMMIT                print the report compare wrote for COMMIT
+# USKN_EVAL_TASKS is a checkout of the tasks: tasks/<name>/prompt.md and tasks/<name>/grade.sh, and optionally
+#   tasks/<name>/repo/ (the files the agent starts with) and tasks/<name>/setup.sh.
+#   `sh setup.sh DIR SRC` prepares the working folder DIR from SRC, the commit's files; `sh grade.sh DIR` exits 0
+#   for a pass. Both run without the person's credentials, as the agent does.
+# USKN_EVAL_KEY names what ran the tasks (the Claude Code version and the model); results are kept per key.
+# WITHOUT is a path in the commit; the runs leave it out of the parts (README「改善のループ」).
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=scripts/loop-lib.sh
+. "$here/loop-lib.sh"
+RUNS=3
+key=$(printf '%s' "${USKN_EVAL_KEY:-default}" | tr -c 'A-Za-z0-9.-' '_')
+
+usage() {
+  sed -n '3,6p' "$0" | sed 's/^# //' >&2
+  exit 2
+}
+
+commit_of() {
+  git -C "$root" rev-parse --verify --quiet "$1^{commit}" || { echo "eval: $1 is not a commit" >&2; exit 2; }
+}
+
+# run_set COMMIT WITHOUT OUT: run every task RUNS times on the parts of COMMIT, and write `task passes` to OUT.
+run_set() {
+  tasks=${USKN_EVAL_TASKS:?eval: USKN_EVAL_TASKS must name a checkout of the eval tasks}
+  out=$3
+  work=$(mktemp -d "${TMPDIR:-/tmp}/uskn-eval.XXXXXX")
+  src=$work/src
+  mkdir "$src"
+  git -C "$root" archive "$1" | tar -xf - -C "$src"
+  if [ -n "$2" ]; then
+    [ -e "$src/$2" ] || { echo "eval: $2 is not a path in $1" >&2; rm -rf "$work"; exit 3; }
+    rm -rf "${src:?}/$2"
+  fi
+  : >"$work/out"
+  for t in "$tasks"/tasks/*/; do
+    t=${t%/}
+    [ -f "$t/prompt.md" ] && [ -f "$t/grade.sh" ] || continue
+    name=$(basename "$t")
+    pass=0
+    i=0
+    while [ "$i" -lt "$RUNS" ]; do
+      i=$((i + 1))
+      dir=$work/$name-$i
+      mkdir "$dir"
+      if [ -d "$t/repo" ]; then cp -R "$t/repo/." "$dir"; fi
+      if [ -f "$t/setup.sh" ]; then scrubbed sh "$t/setup.sh" "$dir" "$src" >/dev/null 2>&1 || true; fi
+      # The agent works with the commit's parts: its plugin, and its dev settings in the user layer's place.
+      set --
+      if [ -d "$src/plugin" ]; then set -- "$@" --plugin-dir "$src/plugin"; fi
+      if [ -f "$src/tiers/dev/settings.json" ]; then set -- "$@" --settings "$src/tiers/dev/settings.json"; fi
+      sh "$here/loop-agent.sh" "$dir" "$t/prompt.md" "$@" >"$dir.out" 2>&1 || true
+      if (cd "$dir" && scrubbed sh "$t/grade.sh" "$dir") >/dev/null 2>&1; then pass=$((pass + 1)); fi
+    done
+    printf '%s %s\n' "$name" "$pass" >>"$work/out"
+  done
+  [ -s "$work/out" ] || { echo "eval: no tasks under $tasks/tasks" >&2; rm -rf "$work"; exit 3; }
+  mv "$work/out" "$out"
+  rm -rf "$work"
+}
+
+score() {
+  scored=$(commit_of "$1")
+  slug=$(printf '%s' "${3:-}" | tr -c 'A-Za-z0-9.-' '_')
+  file=$state/evals/runs/$scored${slug:+-without-$slug}.$key.$2
+  if [ ! -f "$file" ]; then
+    state_dir
+    mkdir -p "$state/evals/runs"
+    run_set "$scored" "${3:-}" "$file"
+  fi
+  cat "$file"
+}
+
+# missing_tasks COMMIT: print the eval tasks the commit's ledger names that the tasks checkout does not have.
+missing_tasks() {
+  git -C "$root" show "$1:docs/parts.md" 2>/dev/null |
+    grep -o 'eval: [a-z0-9-]*' | sed 's/^eval: //' | sort -u |
+    while read -r name; do
+      [ -f "$USKN_EVAL_TASKS/tasks/$name/prompt.md" ] || echo "$name"
+    done
+}
+
+compare() {
+  commit=$(commit_of "$1")
+  base=$(commit_of "$2")
+  if [ ! -f "$state/evals/$commit.result" ]; then
+    tmp=$(mktemp -d "${TMPDIR:-/tmp}/uskn-compare.XXXXXX")
+    score "$commit" 1 >"$tmp/c"
+    score "$base" 1 >"$tmp/b1"
+    score "$base" 2 >"$tmp/b2"
+    {
+      echo "## 評価の結果"
+      echo
+      echo "- 対象：\`$commit\`"
+      echo "- 基準：\`$base\`（変更の無い2回の実行の差が、ぶれの幅である）"
+      echo "- 実行：$key、課題ごとに${RUNS}回"
+      echo
+      echo "| 課題 | 基準 | 基準の2回目 | 対象 | ぶれの幅 | 判定 |"
+      echo "|---|---|---|---|---|---|"
+      table "$tmp/b1" "$tmp/b2" "$tmp/c" | awk -v runs="$RUNS" '
+        { printf "| %s | %s/%d | %s/%d | %s/%d | %d | %s |\n", $1, $2, runs, $3, runs, $4, runs, $5, $6 }'
+      missing_tasks "$commit" >"$tmp/missing"
+      if [ -s "$tmp/missing" ]; then
+        echo
+        echo "台帳のセンサーが指す課題のうち、課題のリポジトリに無いもの：$(tr '\n' ' ' <"$tmp/missing")"
+      fi
+      echo
+      if table "$tmp/b1" "$tmp/b2" "$tmp/c" | grep -q ' 悪化$'; then
+        echo "結果：不合格（ぶれの幅を超える悪化がある）"
+        echo fail >"$tmp/result"
+      else
+        echo "結果：合格（どの課題にも、ぶれの幅を超える悪化が無い）"
+        echo pass >"$tmp/result"
+      fi
+    } >"$tmp/report"
+    mv "$tmp/report" "$state/evals/$commit.report"
+    mv "$tmp/result" "$state/evals/$commit.result"
+    rm -rf "$tmp"
+  fi
+  cat "$state/evals/$commit.report"
+  [ "$(cat "$state/evals/$commit.result")" = pass ]
+}
+
+# table BASE1 BASE2 CANDIDATE: print `task base1 base2 candidate noise verdict` per task of BASE1.
+# The noise is the difference of the two base sets; a difference within it is none.
+table() {
+  LC_ALL=C awk '
+    FILENAME == ARGV[1] { b1[$1] = $2; order[++n] = $1; next }
+    FILENAME == ARGV[2] { b2[$1] = $2; next }
+    { c[$1] = $2 }
+    END {
+      for (i = 1; i <= n; i++) {
+        t = order[i]
+        if (!(t in b2) || !(t in c)) continue
+        noise = b1[t] - b2[t]; if (noise < 0) noise = -noise
+        d = c[t] - b1[t]
+        verdict = "差なし"
+        if (d < -noise) verdict = "悪化"
+        if (d > noise) verdict = "改善"
+        print t, b1[t], b2[t], c[t], noise, verdict
+      }
+    }
+  ' "$1" "$2" "$3"
+}
+
+[ $# -ge 2 ] || usage
+cmd=$1
+shift
+case $cmd in
+  score) [ $# -ge 2 ] || usage; score "$@" ;;
+  compare) [ $# -eq 2 ] || usage; compare "$@" ;;
+  table) [ $# -eq 3 ] || usage; table "$@" ;;
+  passed) [ "$(cat "$state/evals/$(commit_of "$1").result" 2>/dev/null)" = pass ] ;;
+  report) cat "$state/evals/$(commit_of "$1").report" ;;
+  *) usage ;;
+esac
