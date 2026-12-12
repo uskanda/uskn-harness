@@ -1,0 +1,74 @@
+#!/bin/sh
+# Run the verify convention before every push (INV-07): `make verify-fast` first when the repository has it,
+# then `make verify`. Either failing stops the push.
+set -eu
+cd "$(git rev-parse --show-toplevel)"
+# Git passes GIT_DIR and its relatives to a hook it runs from a linked worktree. With them set, the git commands
+# of the checks and tests would act on this repository instead of the temporary ones they make.
+# shellcheck disable=SC2046
+unset $(git rev-parse --local-env-vars)
+
+# conf KEY DEFAULT: the value of KEY in harness.conf, or DEFAULT when the file or the key is missing.
+conf() {
+  _v=
+  if [ -f harness.conf ]; then
+    _v=$(awk -v k="$1" '
+      /^[ \t]*(#|$)/ { next }
+      {
+        i = index($0, "=")
+        if (i == 0) next
+        key = substr($0, 1, i - 1); val = substr($0, i + 1)
+        gsub(/^[ \t]+|[ \t]+$/, "", key); gsub(/^[ \t]+|[ \t]+$/, "", val)
+        if (key == k) { print val; exit }
+      }
+    ' harness.conf)
+  fi
+  printf '%s\n' "${_v:-$2}"
+}
+
+# Git names what it is about to send on stdin, one line per ref: local ref, local commit, remote ref, remote commit.
+refs=$(cat)
+
+# This repository's integration branch has no branch protection, so a cloud session does not push to it. The
+# remote ref is the one git will update, however the command was written.
+if [ "${CLAUDE_CODE_REMOTE:-}" = true ]; then
+  base=$(conf base_branch main)
+  while read -r _lref _lsha rref _rsha; do
+    if [ "${rref:-}" = "refs/heads/$base" ]; then
+      echo "pre-push: $base has no branch protection, so a cloud session does not push to it; push a branch and open a pull request" >&2
+      exit 1
+    fi
+  done <<EOF
+$refs
+EOF
+fi
+
+# The checks run on the working tree. Say so when that is not what is pushed; in `enforce` mode, pushing a commit
+# other than HEAD fails.
+head=$(git rev-parse --verify --quiet HEAD || true)
+other=no
+while read -r _lref lsha _rref _rsha; do
+  case ${lsha:-} in
+    '' | *[!0]*) ;;
+    *) continue ;; # a deletion sends no commit
+  esac
+  [ -n "${lsha:-}" ] || continue
+  [ "$(git rev-parse --verify --quiet "$lsha^{commit}" || true)" = "$head" ] || other=yes
+done <<EOF
+$refs
+EOF
+if [ "$other" = yes ]; then
+  echo "pre-push: a pushed commit is not HEAD; the checks run on the working tree, not on that commit" >&2
+  if [ "$(conf mode report)" = enforce ]; then
+    echo "pre-push: in enforce mode, check out the commit to push it" >&2
+    exit 1
+  fi
+fi
+if [ -n "$(git status --porcelain)" ]; then
+  echo "pre-push: the working tree has uncommitted changes; the checks run with them, and the push goes without them" >&2
+fi
+
+if make -n verify-fast >/dev/null 2>&1; then
+  make verify-fast
+fi
+make verify

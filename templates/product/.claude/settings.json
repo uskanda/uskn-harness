@@ -3,6 +3,9 @@
     "deny": [
       "Bash(git push *--no-verify*)",
       "Bash(git * push *--no-verify*)",
+      "Bash(git push *--no-v*)",
+      "Bash(git * push *--no-v*)",
+      "Bash(*core.hooksPath*)",
       "Edit(./.claude/settings.json)",
       "Edit(./.claude/settings.local.json)",
       "Edit(~/.claude/settings.json)",

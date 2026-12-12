@@ -37,7 +37,7 @@ check-assumptions:
 
 check-shell:
 	@command -v shellcheck >/dev/null 2>&1 || { echo "check-shell: shellcheck is missing; run make setup"; false; } $(FAIL)
-	shellcheck --shell=sh -x scripts/*.sh tests/*.sh bin/uskn-harness .githooks/pre-push templates/product/.githooks/pre-push templates/*/.claude/hooks/*.sh $(FAIL)
+	shellcheck --shell=sh -x scripts/*.sh tests/*.sh bin/uskn-harness .githooks/pre-push templates/*/.githooks/pre-push $(FAIL)
 
 check-tests:
 	sh scripts/run-tests.sh tests $(FAIL)
