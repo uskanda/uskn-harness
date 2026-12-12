@@ -463,6 +463,52 @@ cost_unreadable_is_logged() {
   grep '^- 費用：' "$w/report" | grep -q '読めなかった起動が9回'
 }
 
+# A failed run leaves what it takes to read why: evals/failed/<set of runs>/<task>-<run>/ holds the working folder
+# (work), what the agent start printed (agent.out), and what the grading printed (grade.out).
+failed_run_is_kept() {
+  w=$(world)
+  costly "$w"
+  first=$(ref "$w" refs/heads/stable)
+  c=$(advance_main "$w")
+  echo 'test "$(cat "$1/answer")" = ok || { echo "the answer is not ok"; echo "on the error stream" >&2; exit 1; }' \
+    >"$w/tasks/tasks/answer/grade.sh"
+  # The commit's set: the second run fails. The base's second set: the third run fails.
+  printf '%s\n' ok ng ok ok ok ok ok ok ng >"$w/plan"
+  in_world "$w" sh "$EVAL" compare "$c" "$first" >"$w/report"
+  cat "$w/report"
+  kept=$w/clone/.harness/evals/failed
+  find "$kept" | sort
+  test "$(cat "$kept/$c.default.1/answer-2/work/answer")" = ng
+  grep -q '"total_cost_usd":0.25' "$kept/$c.default.1/answer-2/agent.out"
+  grep -q 'a warning on the error stream' "$kept/$c.default.1/answer-2/agent.out"
+  grep -q 'the answer is not ok' "$kept/$c.default.1/answer-2/grade.out"
+  grep -q 'on the error stream' "$kept/$c.default.1/answer-2/grade.out"
+  test "$(cat "$kept/$first.default.2/answer-3/work/answer")" = ng
+  # The report says where they are.
+  grep -q '^- 不合格の回の作業フォルダー：.*evals/failed' "$w/report"
+}
+
+passed_run_is_not_kept() {
+  w=$(world)
+  first=$(ref "$w" refs/heads/stable)
+  c=$(advance_main "$w")
+  printf '%s\n' ok ng ok >"$w/plan"
+  in_world "$w" sh "$EVAL" compare "$c" "$first" >"$w/report" || true
+  kept=$w/clone/.harness/evals/failed
+  test -d "$kept/$c.default.1/answer-2"
+  fails test -e "$kept/$c.default.1/answer-1"
+  fails test -e "$kept/$c.default.1/answer-3"
+  fails test -e "$kept/$first.default.1"
+  fails test -e "$kept/$first.default.2"
+  # Nothing failed: nothing is kept, and the report has no line for it.
+  w=$(world)
+  first=$(ref "$w" refs/heads/stable)
+  c=$(advance_main "$w")
+  in_world "$w" sh "$EVAL" compare "$c" "$first" >"$w/report"
+  fails test -e "$w/clone/.harness/evals/failed"
+  fails grep -q '不合格の回の作業フォルダー' "$w/report"
+}
+
 it "INV-12：ループの起動コマンドは、\`loop/\` で始まるブランチと \`stable\` の参照のほかへのpushを拒否する" push_only_loop_and_stable
 it "INV-12：ループの起動コマンドが開くPRは、draftであり、本文に評価の結果を含む" pr_is_draft_with_results
 it "INV-12：変更の無い結果は、PRではなくissueで出る" no_change_is_issue
@@ -484,4 +530,6 @@ it "どの課題にもぶれの幅を超える悪化が無いとき、評価は�
 it "評価は、エージェントの起動ごとに、費用と時間とモデルを記録に1行残す" cost_logged_per_start
 it "評価の報告は、使った実行の費用と時間の合計を1行で出す" cost_total_in_report
 it "費用を読めない起動は、記録に「-」で残り、評価は続く" cost_unreadable_is_logged
+it "評価は、不合格の回の作業フォルダーと、エージェントの出力と、採点の出力を残す" failed_run_is_kept
+it "評価は、合格した回の作業フォルダーを残さない" passed_run_is_not_kept
 finish

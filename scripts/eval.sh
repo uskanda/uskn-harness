@@ -13,6 +13,8 @@
 # Every agent start adds a line to the cost log, evals/costs.tsv in the records' folder, tab-separated:
 #   time (UTC), set of runs (the name of its file under evals/runs), task, run, US dollars, milliseconds, models.
 #   A value the start's output does not hold is `-`.
+# A failed run is kept under evals/failed/<set of runs>/<task>-<run>/: the working folder (work), what the agent
+#   start printed (agent.out), and what the grading printed (grade.out). Nothing removes them.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=scripts/loop-lib.sh
@@ -88,6 +90,15 @@ cost_line() {
   ' "$state/evals/costs.tsv"
 }
 
+# failed_line SET...: print the report's line that names the sets of runs with a failed run kept.
+failed_line() {
+  kept_sets=
+  for _set in "$@"; do
+    if [ -d "$state/evals/failed/$_set" ]; then kept_sets="$kept_sets${kept_sets:+、}\`$_set\`"; fi
+  done
+  [ -z "$kept_sets" ] || echo "- 不合格の回の作業フォルダー：記録の置き場の \`evals/failed/\` の下の${kept_sets}"
+}
+
 # run_set COMMIT WITHOUT OUT: run every task RUNS times on the parts of COMMIT, and write `task passes` to OUT.
 run_set() {
   tasks=${USKN_EVAL_TASKS:?eval: USKN_EVAL_TASKS must name a checkout of the eval tasks}
@@ -119,7 +130,17 @@ run_set() {
       if [ -f "$src/tiers/dev/settings.json" ]; then set -- "$@" --settings "$src/tiers/dev/settings.json"; fi
       sh "$here/loop-agent.sh" "$dir" "$t/prompt.md" "$@" >"$dir.out" 2>&1 || true
       log_cost "$(basename "$out")" "$name" "$i" "$dir.out"
-      if (cd "$dir" && scrubbed sh "$t/grade.sh" "$dir") >/dev/null 2>&1; then pass=$((pass + 1)); fi
+      if (cd "$dir" && scrubbed sh "$t/grade.sh" "$dir") >"$dir.grade" 2>&1; then
+        pass=$((pass + 1))
+      else
+        # A failed run is kept, so its cause can be read later.
+        kept=$state/evals/failed/$(basename "$out")/$name-$i
+        rm -rf "$kept"
+        mkdir -p "$kept"
+        mv "$dir" "$kept/work"
+        mv "$dir.out" "$kept/agent.out"
+        mv "$dir.grade" "$kept/grade.out"
+      fi
     done
     printf '%s %s\n' "$name" "$pass" >>"$work/out"
   done
@@ -164,6 +185,7 @@ compare() {
       echo "- 基準：\`$base\`（変更の無い2回の実行の差が、ぶれの幅である）"
       echo "- 実行：${key}、課題ごとに${RUNS}回"
       cost_line "$commit.$key.1" "$base.$key.1" "$base.$key.2"
+      failed_line "$commit.$key.1" "$base.$key.1" "$base.$key.2"
       echo
       echo "| 課題 | 基準 | 基準の2回目 | 対象 | ぶれの幅 | 判定 |"
       echo "|---|---|---|---|---|---|"
