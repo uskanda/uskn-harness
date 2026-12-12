@@ -399,6 +399,70 @@ pass_recorded() {
   fails in_world "$w" sh "$EVAL" passed "$c"
 }
 
+# costly W: from here on, the claude stand-in reports this cost, this duration, and two models for every start.
+costly() {
+  sed '$d' "$1/bin/claude" >"$1/bin/claude.new"
+  cat >>"$1/bin/claude.new" <<'EOF'
+echo 'a warning on the error stream' >&2
+printf '{"type":"result","duration_ms":61000,"duration_api_ms":5,"result":"ok","total_cost_usd":0.25,'
+printf '"modelUsage":{"model-a":{"costUSD":0.2,"n":{"x":1}},"model-b":{"costUSD":0.05}}}\n'
+EOF
+  mv "$1/bin/claude.new" "$1/bin/claude"
+  chmod +x "$1/bin/claude"
+}
+
+# The cost log: one line per agent start, tab-separated: time, set, task, run, cost, duration, models.
+cost_logged_per_start() {
+  w=$(world)
+  costly "$w"
+  first=$(ref "$w" refs/heads/stable)
+  c=$(advance_main "$w")
+  in_world "$w" sh "$EVAL" compare "$c" "$first" >/dev/null
+  log=$w/clone/.harness/evals/costs.tsv
+  cat "$log"
+  test "$(wc -l <"$log" | tr -d ' ')" = 9
+  # Every line: a UTC time, the set of runs, the task, the run's number, dollars, milliseconds, the models.
+  tab=$(printf '\t')
+  fails grep -vE "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z${tab}[0-9a-f]{40}\.default\.[12]${tab}answer${tab}[123]${tab}0\.25${tab}61000${tab}model-a,model-b\$" "$log"
+  test "$(grep -c "^[^${tab}]*${tab}$c\.default\.1${tab}" "$log")" = 3
+  test "$(grep -c "^[^${tab}]*${tab}$first\.default\.2${tab}" "$log")" = 3
+  # Kept results start no agent, so they add no line.
+  in_world "$w" sh "$EVAL" compare "$c" "$first" >/dev/null
+  test "$(wc -l <"$log" | tr -d ' ')" = 9
+}
+
+cost_total_in_report() {
+  w=$(world)
+  costly "$w"
+  first=$(ref "$w" refs/heads/stable)
+  c=$(advance_main "$w")
+  in_world "$w" sh "$EVAL" compare "$c" "$first" >"$w/report"
+  cat "$w/report"
+  # 9 starts of 0.25 dollars and 61 seconds each.
+  test "$(grep -c '^- 費用：' "$w/report")" = 1
+  grep '^- 費用：' "$w/report" | grep -q '2\.25ドル'
+  grep '^- 費用：' "$w/report" | grep -q '9分9秒'
+  grep '^- 費用：' "$w/report" | grep -q '9回'
+}
+
+# A start that printed no result (a crash, a timeout) is logged with `-`, and the eval goes on.
+cost_unreadable_is_logged() {
+  w=$(world)
+  costly "$w"
+  first=$(ref "$w" refs/heads/stable)
+  c=$(advance_main "$w")
+  sed '$d' "$w/bin/claude" | sed '$d' >"$w/bin/claude.new"
+  echo 'echo "claude: something went wrong"' >>"$w/bin/claude.new"
+  mv "$w/bin/claude.new" "$w/bin/claude"
+  chmod +x "$w/bin/claude"
+  in_world "$w" sh "$EVAL" compare "$c" "$first" >"$w/report"
+  cat "$w/report" "$w/clone/.harness/evals/costs.tsv"
+  tab=$(printf '\t')
+  test "$(grep -c "${tab}answer${tab}[123]${tab}-${tab}-${tab}-\$" "$w/clone/.harness/evals/costs.tsv")" = 9
+  grep '^| answer |' "$w/report" | grep -q '3/3'
+  grep '^- 費用：' "$w/report" | grep -q '読めなかった起動が9回'
+}
+
 it "INV-12：ループの起動コマンドは、\`loop/\` で始まるブランチと \`stable\` の参照のほかへのpushを拒否する" push_only_loop_and_stable
 it "INV-12：ループの起動コマンドが開くPRは、draftであり、本文に評価の結果を含む" pr_is_draft_with_results
 it "INV-12：変更の無い結果は、PRではなくissueで出る" no_change_is_issue
@@ -417,4 +481,7 @@ it "所有者の指定がある部品は、退役の提案に出ない" kept_par
 it "所有者の指定がある部品も評価され、結果が報告に出る" kept_part_still_measured
 it "評価は同じ課題を3回実行し、ぶれの幅より小さい差を「差なし」と報告する" three_runs_and_noise
 it "どの課題にもぶれの幅を超える悪化が無いとき、評価はそのコミットを合格と記録する" pass_recorded
+it "評価は、エージェントの起動ごとに、費用と時間とモデルを記録に1行残す" cost_logged_per_start
+it "評価の報告は、使った実行の費用と時間の合計を1行で出す" cost_total_in_report
+it "費用を読めない起動は、記録に「-」で残り、評価は続く" cost_unreadable_is_logged
 finish
