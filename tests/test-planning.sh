@@ -174,6 +174,16 @@ locale_independent() {
   fails env LC_ALL=en_US.UTF-8 sh "$ROOT/scripts/check-decisions.sh" "$d/t.md"
 }
 
+# The table the skill shows is what the agent copies, so it holds a row of every tier and passes the check.
+skill_sample_passes() {
+  d=$(scratch)
+  awk '/^```markdown$/ { on = 1; next } /^```$/ { on = 0 } on' "$ROOT/plugin/skills/spec/SKILL.md" >"$d/t.md"
+  grep -q '| 不変条件 | INV-[0-9][0-9]* |$' "$d/t.md"
+  grep -q '| 振る舞い |' "$d/t.md"
+  grep -q '| 経緯 |' "$d/t.md"
+  check_table "$d/t.md"
+}
+
 it "決定の表の前に 判定： で始まる行が無いとき、検査が失敗する" verdict_required
 it "段が 不変条件、振る舞い、経緯 のどれでもない行があるとき、検査が失敗する" tier_closed
 it "段が 経緯 の行は、参照が空でも合格になる" history_needs_no_ref
@@ -188,4 +198,5 @@ it "AGENTS.md に Planning convention: の行があるリポジトリでは、pl
 it "/ok のスキルは、モデルからは呼び出せない設定になっている" ok_not_model_invocable
 it "/spec のスキルと /ok のスキルがある" skills_exist
 it "ロケールが en_US.UTF-8 でも、決定の表の検査は段と参照の列を読み違えない" locale_independent
+it "/spec のスキルが見本に示す決定の表は、3つの段の行を持ち、検査を通る" skill_sample_passes
 finish
