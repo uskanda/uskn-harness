@@ -332,7 +332,9 @@ agent_tools_listed() {
   fails grep -q -- '--permission-mode' "$w/log/args"
 }
 
-# The variables of the agent's start do not reach the commands its Bash tool runs; the settings carry them there.
+# The variables of the agent's start do not reach the commands its Bash tool runs, so the settings carry them.
+# Claude Code 2.1.332 passes on only some of those, so the wall is the settings' block on reads outside the
+# working folder (docs/assumptions.md).
 agent_settings_hide_config() {
   w=$(world)
   mkdir "$w/work"
@@ -409,7 +411,7 @@ it "モデルが前回の実行と違うとき、部品の測り直しが、部�
 it "版の一覧の確かめた日付が90日より古い項目を、版の更新のループが挙げる" stale_versions_listed
 it "ループのエージェントの起動は、gitとGitHubの認証情報を渡さず、1回の費用の上限を付ける" agent_without_credentials
 it "ループのエージェントの起動は、使える道具を名前で渡し、権限のモードに頼らない" agent_tools_listed
-it "ループのエージェントの設定は、Bashのコマンドにも、gitとGitHubのCLIに所有者の設定を読ませない" agent_settings_hide_config
+it "ループのエージェントの設定は、作業フォルダーの外の読み取りを拒否し、gitとGitHubのCLIの向け先の変数を持つ" agent_settings_hide_config
 it "ループの起動の環境に、APIキーの変数が無い" no_api_key
 it "所有者の指定がある部品は、退役の提案に出ない" kept_part_not_proposed
 it "所有者の指定がある部品も評価され、結果が報告に出る" kept_part_still_measured
