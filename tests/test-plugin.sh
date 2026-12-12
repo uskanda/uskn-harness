@@ -80,10 +80,27 @@ textlint_command_finds_node() {
   esac
 }
 
+# A merge request opens ready for review; the draft option is for one that still has a question or planned work.
+gitlab_mr_ready_unless_work_remains() {
+  f="$PLUGIN/skills/gitlab-mr/SKILL.md"
+  # The command every merge request starts from does not carry the draft option.
+  if awk '/^ *```/ { fence = !fence; next } fence' "$f" | grep -q 'merge_request\.draft'; then
+    echo "the push command makes every merge request a draft"
+    return 1
+  fi
+  grep -q 'ready for review' "$f"
+  line=$(grep 'Add `-o merge_request\.draft`' "$f")
+  case $line in
+    *remains*) ;;
+    *) echo "the draft option is not tied to what remains: $line"; return 1 ;;
+  esac
+}
+
 it "INV-10：プラグインがhookを持たない" no_hooks
 it "プラグインの定義が、Claude Codeの検証のコマンドを通る" validates
 it "marketplaceの定義が、このリポジトリのプラグインを指している" marketplace_points_here
 it "プラグインが、8つのスキルを含む" eight_skills
 it "スキルはどれも、名前と説明を持ち、500行以内である" skills_well_formed
 it "日本語の文章のスキルのtextlintのコマンドは、ユーザー層の道具のフォルダーを PATH の先頭に置く" textlint_command_finds_node
+it "GitLabのMRのスキルは、確認点か残りの作業があるときだけ、draftのオプションを付けさせる" gitlab_mr_ready_unless_work_remains
 finish

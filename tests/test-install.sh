@@ -159,6 +159,15 @@ instructions_size_checked() {
   fails sh "$ROOT/scripts/check-instructions.sh" "$d/big.md"
 }
 
+# A pull request or merge request with nothing left for the owner to settle opens ready for review.
+instructions_ready_rule() {
+  line=$(grep 'ready for review' "$ROOT/templates/user/instructions.md")
+  case $line in
+    *'make verify'*passes*draft*) ;;
+    *) echo "no rule for when a pull request opens ready: $line"; return 1 ;;
+  esac
+}
+
 # What Claude Code does to the user settings when a plugin is installed: its own keys are added, and the keys move.
 plugin_rewrites_settings() {
   {
@@ -299,4 +308,5 @@ it "install を2回続けて実行すると、2回目は何も変えない" seco
 it "install は、dev の設定、untrusted の設定、共通の指示、版の一覧にある外部のスキルを置く" places_everything
 it "install は、版の一覧と違う版の道具を入れない" only_listed_versions
 it "共通の指示のひな形が2,000バイトを超えるとき、検査が失敗する" instructions_size_checked
+it "共通の指示は、verifyが通り残りが無いPRとMRを、draftでなくレビューできる状態で出させる" instructions_ready_rule
 finish
