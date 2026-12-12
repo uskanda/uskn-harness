@@ -32,6 +32,7 @@ Write a verdict line first, then the table:
 |---|---|---|---|---|
 | Q1 | <what to decide> | <your recommendation and why, briefly> | 経緯 |  |
 | Q2 | <what to decide> | <recommendation> | 振る舞い | <test name> |
+| Q3 | <what to decide> | <recommendation> | 不変条件 | INV-01 |
 ```
 
 - The verdict line starts with `判定：` and states the size of the change and why. The change is large when the
@@ -40,6 +41,10 @@ Write a verdict line first, then the table:
 - Number rows `Q1`, `Q2`, ... and keep the numbers across revisions of the same plan.
 - 段 is one of `不変条件`, `振る舞い`, `経緯`. Default to `経緯`. Promote a row only when later work must keep the
   decision: `振る舞い` names the acceptance test that will hold it in 参照, `不変条件` names its `INV-xx`.
+- 参照 holds one reference and nothing else, because a check reads the cell. A `振る舞い` row holds one test name;
+  a decision that two tests hold becomes two rows, or names the one test that decides it. A `不変条件` row holds
+  the bare number, such as `INV-01`, with no test name and no note; the test that carries the number goes in the
+  list of acceptance tests.
 - Recommend the interview (`/spec --grill`) when the change is large.
 
 ## What the owner reads
