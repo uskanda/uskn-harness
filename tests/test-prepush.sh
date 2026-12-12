@@ -84,6 +84,13 @@ settings_deny_hook_bypass() {
   done
 }
 
+# The agent does not edit the hook that checks its pushes.
+settings_deny_hook_edit() {
+  for s in "$TEMPLATE/.claude/settings.json" "$ROOT/.claude/settings.json"; do
+    grep -q '^[[:space:]]*"Edit(\./\.githooks/\*\*)",\{0,1\}[[:space:]]*$' "$s" || { echo "no rule in $s"; return 1; }
+  done
+}
+
 # Print the lines of a settings file that carry a value, without a trailing comma.
 setting_lines() {
   grep '"' "$1" | sed 's/^[[:space:]]*//; s/,[[:space:]]*$//'
@@ -251,6 +258,7 @@ it "INV-07：ひな形のpre-pushのhookが、make verify-fast の後に make ve
 it "INV-07：make verify-fast が無いリポジトリでは、ひな形のpre-pushのhookは make verify だけを呼ぶ" verify_only_without_fast
 it "INV-07：ひな形の設定が、エージェントの git push --no-verify を拒否する" settings_deny_no_verify
 it "INV-07：このリポジトリのpre-pushのhookと設定が、ひな形の内容を含む" repo_contains_template
+it "INV-07：設定が、エージェントによるpre-pushのhookのファイルの編集を拒否する" settings_deny_hook_edit
 it "INV-07：設定が、--no-verify の省略形と、hookの置き場を差し替える書き方を拒否する" settings_deny_hook_bypass
 it "make verify-fast が失敗したとき、pre-pushのhookは make verify を実行せずに失敗する" fast_failure_stops
 it "ひな形の設定が、セッションの開始時にpre-pushのhookを有効にする" session_start_enables_hook
