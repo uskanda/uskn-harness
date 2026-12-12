@@ -12,7 +12,8 @@ case $state in
 esac
 
 # Print the behavior and invariant rows as "tier<TAB>ref" after checking the table's form.
-rows=$(awk '
+# LC_ALL=C: awk may compare strings by the locale's collation, where distinct CJK words can compare equal.
+rows=$(LC_ALL=C awk '
   function trim(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
   function unquote(s) { if (s ~ /^`[^`]*`$/) s = substr(s, 2, length(s) - 2); return s }
   function cells(line,   n) {
