@@ -45,8 +45,22 @@ ci_setup_before_verify() {
   test "$setup" -lt "$verify"
 }
 
+# The usual test run gives each file a temporary folder and removes it, with whatever the file left there.
+run_leaves_no_temp_files() {
+  d=$(scratch)
+  mkdir "$d/tests"
+  # shellcheck disable=SC2016
+  printf '%s\n' 't=$(mktemp -d "${TMPDIR:-/tmp}/uskn-test.XXXXXX")' 'echo x >"$t/file"' "echo \"\$t\" >'$d/where'" \
+    "echo \"\$HOME\" >'$d/home'" >"$d/tests/test-x.sh"
+  sh "$ROOT/scripts/run-tests.sh" "$d/tests"
+  test -n "$(cat "$d/where")"
+  test ! -e "$(cat "$d/where")"
+  test ! -e "$(cat "$d/home")"
+}
+
 it "INV-03：make verify が、すべての検査のターゲットを実行する" verify_runs_every_check
 it "INV-03：CIの設定が make verify を呼ぶ" ci_calls_verify
 it "INV-05：CIが、LinuxとmacOSの両方で検証規約を実行する" ci_on_linux_and_macos
 it "INV-05：CIが、make setup で道具を入れる" ci_setup_before_verify
+it "テストの実行は、テストが作った一時ファイルを残さない" run_leaves_no_temp_files
 finish

@@ -78,6 +78,39 @@ last_red_commit_wins() {
   no_findings "$d"
 }
 
+# The tests arrive red in two commits; a later commit loosens the first commit's test.
+earlier_red_test_is_restored() {
+  d=$(scratch)/r
+  conf_repo "$d"
+  expect "$d" 2
+  commit "$d" "テストを書く（赤、1つ目）"
+  printf '%s\n' 'test -f src/more.sh' >"$d/tests/test-more.sh"
+  commit "$d" "テストを書く（赤、2つ目）"
+  calc "$d" 3
+  echo 'echo more' >"$d/src/more.sh"
+  loosen "$d"
+  commit "$d" "実装し、1つ目のテストを緩める"
+  run_check "$d"
+  has "$d" "finding fails-after: tests/test-calc.sh"
+}
+
+# A test present at the red commit and removed with the implementation is still run.
+removed_red_test_is_restored() {
+  d=$(scratch)/r
+  conf_repo "$d"
+  expect "$d" 2
+  printf '%s\n' 'test -f src/more.sh' >"$d/tests/test-more.sh"
+  commit "$d" "テストを書く（赤）"
+  calc "$d" 3
+  echo 'echo more' >"$d/src/more.sh"
+  rm "$d/tests/test-calc.sh"
+  commit "$d" "実装し、通らないテストを消す"
+  run_check "$d"
+  has "$d" "finding fails-after: tests/test-calc.sh"
+}
+
+it "テストを2つのコミットに分けて赤で置き、先のコミットのテストを後で緩めたとき、確認は指摘を出す" earlier_red_test_is_restored
+it "赤のコミットにあったテストを後で消し、実装がそのテストを通らないとき、確認は指摘を出す" removed_red_test_is_restored
 it "赤のコミットの後にテストを緩め、実装が赤のコミットの版のテストを通らないとき、確認は指摘を出す" loosened_test_is_restored
 it "ふだんのテストの実行は、赤のコミットの後に足したテストも実行する" usual_run_takes_current_tests
 it "Test-Amend: の行があるとき、書き換えた版のテストで検証され、書き換えたファイルが注記に出る" amend_keeps_edited_test
