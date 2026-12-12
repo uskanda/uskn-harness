@@ -184,6 +184,22 @@ skill_sample_passes() {
   check_table "$d/t.md"
 }
 
+# Two names in one cell pass while the plan is open and can never match a test once it is done.
+# shellcheck disable=SC2016
+one_ref_per_row() {
+  d=$(scratch)
+  write_table "$d/t.md" "$VERDICT" '| Q1 | 置き場 | A | 振る舞い | `足し算が合う`, `引き算が合う` |'
+  fails check_table "$d/t.md" 2>"$d.err"
+  grep -q 'one test name' "$d.err"
+  write_table "$d/t.md" "$VERDICT" '| Q1 | 置き場 | A | 振る舞い | `足し算が合う`、`引き算が合う` |'
+  fails check_table "$d/t.md"
+  write_table "$d/t.md" "$VERDICT" '| Q1 | 置き場 | A | 振る舞い | `足し算が合う` |'
+  check_table "$d/t.md"
+  # A name may hold a comma.
+  write_table "$d/t.md" "$VERDICT" '| Q1 | 置き場 | A | 振る舞い | 足し算が合い, 引き算も合う |'
+  check_table "$d/t.md"
+}
+
 it "決定の表の前に 判定： で始まる行が無いとき、検査が失敗する" verdict_required
 it "段が 不変条件、振る舞い、経緯 のどれでもない行があるとき、検査が失敗する" tier_closed
 it "段が 経緯 の行は、参照が空でも合格になる" history_needs_no_ref
@@ -199,4 +215,5 @@ it "/ok のスキルは、モデルからは呼び出せない設定になって
 it "/spec のスキルと /ok のスキルがある" skills_exist
 it "ロケールが en_US.UTF-8 でも、決定の表の検査は段と参照の列を読み違えない" locale_independent
 it "/spec のスキルが見本に示す決定の表は、3つの段の行を持ち、検査を通る" skill_sample_passes
+it "段が 振る舞い の行の参照がテストの名前を2つ並べているとき、検査が失敗する" one_ref_per_row
 finish
