@@ -16,7 +16,10 @@ shift 2
 # The person's configuration is still on disk. The local settings of the working folder keep the agent from
 # reading outside it, the home folder included, so a credential helper's files stay out of reach. Their `env`
 # points git and the GitHub CLI away from the person's configuration inside the agent's Bash commands too: the
-# variables of this start do not reach those.
+# variables of this start do not reach those. Claude Code 2.1.332 passes on only some of them (not
+# GIT_CONFIG_GLOBAL, GIT_CONFIG_SYSTEM, or GH_CONFIG_DIR), so git still reads the person's global configuration.
+# The wall is the sandbox: a credential helper cannot read its files in the home folder, and the deny rules stop
+# a push and the GitHub CLI's writes.
 mkdir -p "$dir/.claude"
 cp "$here/loop-agent-settings.json" "$dir/.claude/settings.local.json"
 
