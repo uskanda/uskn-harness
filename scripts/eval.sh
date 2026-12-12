@@ -10,6 +10,9 @@
 #   for a pass. Both run without the person's credentials, as the agent does.
 # USKN_EVAL_KEY names what ran the tasks (the Claude Code version and the model); results are kept per key.
 # WITHOUT is a path in the commit; the runs leave it out of the parts (README「改善のループ」).
+# Every agent start adds a line to the cost log, evals/costs.tsv in the records' folder, tab-separated:
+#   time (UTC), set of runs (the name of its file under evals/runs), task, run, US dollars, milliseconds, models.
+#   A value the start's output does not hold is `-`.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=scripts/loop-lib.sh
@@ -24,6 +27,65 @@ usage() {
 
 commit_of() {
   git -C "$root" rev-parse --verify --quiet "$1^{commit}" || { echo "eval: $1 is not a commit" >&2; exit 2; }
+}
+
+# log_cost SET TASK RUN OUTPUT: add the line of one agent start to the cost log, from what the start printed.
+# The result is one line of JSON; the error stream is in OUTPUT too, so the last line that holds a cost is read.
+log_cost() {
+  LC_ALL=C awk -v now="$(date -u +%Y-%m-%dT%H:%M:%SZ)" -v set="$1" -v task="$2" -v run="$3" '
+    # number(KEY): the number after "KEY": in the line, or `-`.
+    function number(k,   v) {
+      if (!match($0, "\"" k "\" *: *[0-9][0-9.]*")) return "-"
+      v = substr($0, RSTART, RLENGTH)
+      sub(/^.*: */, "", v)
+      return v
+    }
+    # models(): the keys of the modelUsage object, joined with commas, or `-`.
+    function models(   s, i, c, depth, instr, key, out) {
+      if (!match($0, /"modelUsage" *: *[{]/)) return "-"
+      s = substr($0, RSTART + RLENGTH)
+      depth = 1; instr = 0; out = ""
+      for (i = 1; i <= length(s) && depth > 0; i++) {
+        c = substr(s, i, 1)
+        if (instr) {
+          if (c == "\\") { i++; continue }
+          if (c != "\"") { key = key c; continue }
+          instr = 0
+          # Directly inside the object, a string is a key: every value there is an object.
+          if (depth == 1) out = out (out == "" ? "" : ",") key
+          continue
+        }
+        if (c == "\"") { instr = 1; key = "" }
+        if (c == "{" || c == "[") depth++
+        if (c == "}" || c == "]") depth--
+      }
+      gsub(/[^A-Za-z0-9._,:@-]/, "_", out)
+      return out == "" ? "-" : out
+    }
+    /"total_cost_usd"/ { cost = number("total_cost_usd"); ms = number("duration_ms"); used = models() }
+    END {
+      if (cost == "") { cost = "-"; ms = "-"; used = "-" }
+      printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", now, set, task, run, cost, ms, used
+    }
+  ' "$4" >>"$state/evals/costs.tsv"
+}
+
+# cost_line SET...: print the report's line of the cost and the time of these sets of runs, from the cost log.
+cost_line() {
+  [ -f "$state/evals/costs.tsv" ] || return 0
+  LC_ALL=C awk -F '\t' -v sets="$*" '
+    BEGIN { n = split(sets, a, " "); for (i = 1; i <= n; i++) asked[a[i]] = 1 }
+    !($2 in asked) { next }
+    $5 == "-" { unread++; next }
+    { starts++; cost += $5; if ($6 != "-") ms += $6 }
+    END {
+      if (!starts && !unread) exit
+      s = int(ms / 1000 + 0.5)
+      printf "- 費用：%.2fドル、時間：%d分%d秒（この報告が使った実行のうち、記録のある起動%d回の合計", cost, s / 60, s % 60, starts
+      if (unread) printf "。費用を読めなかった起動が%d回ある", unread
+      print "）"
+    }
+  ' "$state/evals/costs.tsv"
 }
 
 # run_set COMMIT WITHOUT OUT: run every task RUNS times on the parts of COMMIT, and write `task passes` to OUT.
@@ -56,6 +118,7 @@ run_set() {
       if [ -d "$src/plugin" ]; then set -- "$@" --plugin-dir "$src/plugin"; fi
       if [ -f "$src/tiers/dev/settings.json" ]; then set -- "$@" --settings "$src/tiers/dev/settings.json"; fi
       sh "$here/loop-agent.sh" "$dir" "$t/prompt.md" "$@" >"$dir.out" 2>&1 || true
+      log_cost "$(basename "$out")" "$name" "$i" "$dir.out"
       if (cd "$dir" && scrubbed sh "$t/grade.sh" "$dir") >/dev/null 2>&1; then pass=$((pass + 1)); fi
     done
     printf '%s %s\n' "$name" "$pass" >>"$work/out"
@@ -100,6 +163,7 @@ compare() {
       echo "- 対象：\`$commit\`"
       echo "- 基準：\`$base\`（変更の無い2回の実行の差が、ぶれの幅である）"
       echo "- 実行：${key}、課題ごとに${RUNS}回"
+      cost_line "$commit.$key.1" "$base.$key.1" "$base.$key.2"
       echo
       echo "| 課題 | 基準 | 基準の2回目 | 対象 | ぶれの幅 | 判定 |"
       echo "|---|---|---|---|---|---|"
