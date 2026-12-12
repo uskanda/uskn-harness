@@ -264,6 +264,25 @@ doctor_allows_plugin_keys() {
   grep -q 'settings.json' "$W/out"
 }
 
+# What a person adds inside the keys the harness places: more rules, and settings of their own.
+doctor_allows_person_additions() {
+  setup_env
+  r=$(scratch)/p
+  initialized "$r"
+  sed -e 's/"deny": \[/"defaultMode": "auto", "deny": [ "Bash(mine *)",/' \
+    -e 's/"enabled": true,/"enabled": true, "excludedCommands": [ "git" ],/' \
+    "$W/home/.claude/settings.json" >"$W/new"
+  cp "$W/new" "$W/home/.claude/settings.json"
+  grep -q excludedCommands "$W/home/.claude/settings.json"
+  in_repo "$r" doctor >"$W/out" 2>&1
+  test ! -s "$W/out"
+  # A setting of the harness changed in the same file is still reported.
+  sed 's/"failIfUnavailable": true/"failIfUnavailable": false/' "$W/home/.claude/settings.json" >"$W/new"
+  cp "$W/new" "$W/home/.claude/settings.json"
+  fails in_repo "$r" doctor >"$W/out"
+  grep -q 'settings.json' "$W/out"
+}
+
 doctor_settings_lack_template() {
   setup_env
   r=$(scratch)/p
@@ -345,6 +364,7 @@ it "doctor は、配った検査の写しが古いとき、その名前を挙げ
 it "doctor は、pre-pushのhookがそのcloneで有効になっていないとき、そのことを知らせる" doctor_hook_not_enabled
 it "doctor は、ユーザー層の設定が今の版の install の置くものと違うとき、そのことを知らせる" doctor_user_layer_drift
 it "doctor は、プラグインの導入でユーザー層の設定に足されたキーを、違いとして知らせない" doctor_allows_plugin_keys
+it "doctor は、ユーザー層の設定でハーネスの置くキーの中に人が足した設定を、違いとして知らせない" doctor_allows_person_additions
 it "doctor は、製品リポジトリの設定がひな形の設定を欠くとき、欠けた設定を挙げる" doctor_settings_lack_template
 it "doctor は、リポジトリかその上のフォルダーの CLAUDE.md のために AGENTS.md が読まれないとき、そのことを知らせる" doctor_claude_md_shadows_agents
 it "doctor は、何も問題が無いとき、終了コード0を返して何も書かない" doctor_silent_ok
