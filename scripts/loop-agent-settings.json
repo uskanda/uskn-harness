@@ -1,0 +1,29 @@
+{
+  "env": {
+    "GIT_CONFIG_GLOBAL": "/dev/null",
+    "GIT_CONFIG_SYSTEM": "/dev/null",
+    "GIT_CONFIG_NOSYSTEM": "1",
+    "GIT_TERMINAL_PROMPT": "0",
+    "GH_CONFIG_DIR": "/nonexistent/uskn-loop-gh"
+  },
+  "permissions": {
+    "blockWritesOutsideWorkingDirectories": true,
+    "blockReadsOutsideWorkingDirectories": true,
+    "deny": [
+      "Bash(*git push*)",
+      "Bash(*git * push*)",
+      "Bash(*gh pr *)",
+      "Bash(*gh issue *)",
+      "Bash(*gh api*)",
+      "Read(~/.ssh/**)",
+      "Read(~/.config/gh/**)",
+      "Read(~/.git-credentials)",
+      "Read(~/.netrc)"
+    ]
+  },
+  "sandbox": {
+    "enabled": true,
+    "failIfUnavailable": true,
+    "allowUnsandboxedCommands": false
+  }
+}
