@@ -75,8 +75,10 @@ install_init_denied() {
   done
 }
 
-dev_asks_before_unsandboxed_retry() {
-  json_has "$DEV" 'permissions.ask[]' 'Bash(dangerouslyDisableSandbox:true)'
+# A rerun outside the sandbox goes through the permission mode the person chose: no ask rule puts a prompt on every
+# one of them, and the escape hatch stays open.
+dev_unsandboxed_retry_follows_mode() {
+  test -z "$(json_values "$DEV" 'permissions.ask[]')"
   fails json_has "$DEV" sandbox.allowUnsandboxedCommands false
 }
 
@@ -311,7 +313,7 @@ it "INV-08：dev と untrusted の設定は、作業フォルダーの外のフ�
 it "INV-08：配る設定のどれも、次のセッションに残る追加の作業フォルダーを持たない" no_lasting_directories
 it "INV-09：配る設定のどれも、設定ファイルへのエージェントの書き込みを拒否する" settings_edits_denied
 it "INV-09：配る設定のどれも、エージェントによる uskn-harness install と uskn-harness init の実行を拒否する" install_init_denied
-it "dev の設定は、sandboxを外す再実行に人の確認を求める" dev_asks_before_unsandboxed_retry
+it "dev の設定は、sandboxを外す再実行を、毎回の確認に回す規則を持たない" dev_unsandboxed_retry_follows_mode
 it "dev の設定は、接続先を制限しない" dev_network_open
 it "macOSの dev の設定は、手元のポートを開くことを許す" dev_local_binding
 it "uskn-harness untrusted の起動は、ユーザー層の設定を読み込まない" untrusted_skips_user_layer
