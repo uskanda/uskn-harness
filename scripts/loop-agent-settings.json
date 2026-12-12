@@ -1,4 +1,11 @@
 {
+  "env": {
+    "GIT_CONFIG_GLOBAL": "/dev/null",
+    "GIT_CONFIG_SYSTEM": "/dev/null",
+    "GIT_CONFIG_NOSYSTEM": "1",
+    "GIT_TERMINAL_PROMPT": "0",
+    "GH_CONFIG_DIR": "/nonexistent/uskn-loop-gh"
+  },
   "permissions": {
     "blockWritesOutsideWorkingDirectories": true,
     "blockReadsOutsideWorkingDirectories": true,
@@ -11,6 +18,8 @@
       "Read(~/.ssh/**)",
       "Read(~/.config/gh/**)",
       "Read(~/.git-credentials)",
+      "Read(~/.gitconfig)",
+      "Read(~/.config/git/**)",
       "Read(~/.netrc)"
     ]
   },
