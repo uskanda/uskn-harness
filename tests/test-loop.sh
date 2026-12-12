@@ -1,0 +1,383 @@
+#!/bin/sh
+# INV-12, the evals, and the improvement loops (README「計測と自己改善」).
+# Every case builds a small world under $TMPDIR: a bare origin, the loop's clone, a folder of eval tasks, and
+# stand-ins for `claude` and `gh` that write down how they were called. Nothing reaches the network.
+# The tests write small shell scripts, so `$` inside single quotes is meant literally.
+# shellcheck disable=SC2016
+# shellcheck source=tests/lib.sh
+. "$(dirname "$0")/lib.sh"
+
+LOOP="$ROOT/scripts/loop.sh"
+EVAL="$ROOT/scripts/eval.sh"
+AGENT="$ROOT/scripts/loop-agent.sh"
+TODAY=2026-12-12
+SHA=3d3c42e5aac5ba805825da76410c181273ba90b1
+
+# world: print a new world W.
+#   W/origin.git  bare; main and stable at the first commit
+#   W/clone       the loop's clone: versions.txt (checked today), docs/assumptions.md (one old row, one current),
+#                 docs/parts.md (skills alpha and beta; beta carries the owner's mark), plugin/skills/{alpha,beta}
+#   W/tasks       one eval task, `answer`: the agent writes `ok` into the file `answer`
+#   W/bin         claude and gh stand-ins; W/version and W/model are what claude reports; line N of W/plan is what
+#                 the Nth eval run writes into `answer` (`ok` when the plan is shorter)
+#   W/log         args, env, prompts (first lines), gh (arguments), body (the body files gh was given)
+world() {
+  w=$(scratch)
+  mkdir -p "$w/bin" "$w/log" "$w/tasks/tasks/answer"
+  git init -q --bare -b main "$w/origin.git"
+  git init -q -b main "$w/clone"
+  git -C "$w/clone" remote add origin "$w/origin.git"
+  git -C "$w/clone" config user.email test@example.invalid
+  git -C "$w/clone" config user.name test
+  git -C "$w/clone" config commit.gpgsign false
+  mkdir -p "$w/clone/docs"
+  for s in alpha beta; do
+    mkdir -p "$w/clone/plugin/skills/$s"
+    printf '%s\n' '---' "name: $s" "description: The $s skill." '---' >"$w/clone/plugin/skills/$s/SKILL.md"
+  done
+  printf '%s\n' "# kind name ref checksum checked platform url" \
+    "action actions/checkout $SHA - $TODAY - -" >"$w/clone/versions.txt"
+  printf '%s\n' "# 前提" "" "| 事実 | 確かめた版 | 確かめ方 |" "|---|---|---|" \
+    "| 古い版で確かめた事実 | 1.0.0 | 見た |" \
+    "| 今の版で確かめた事実 | 2.0.0 | 見た |" >"$w/clone/docs/assumptions.md"
+  printf '%s\n' "# 部品台帳" "" "| 部品 | 仮説 | センサー | 退役の条件 | 所有者の指定 |" "|---|---|---|---|---|" \
+    '| `plugin/skills/alpha` | 仮説 | `eval: answer` | 条件 |  |' \
+    '| `plugin/skills/beta` | 仮説 | `eval: answer` | 条件 | 残す |' >"$w/clone/docs/parts.md"
+  git -C "$w/clone" add -A
+  git -C "$w/clone" commit -q -m first
+  git -C "$w/clone" push -q origin main main:stable
+  git -C "$w/clone" fetch -q origin
+
+  echo 'Write the word ok into the file named answer.' >"$w/tasks/tasks/answer/prompt.md"
+  echo 'test "$(cat "$1/answer")" = ok' >"$w/tasks/tasks/answer/grade.sh"
+
+  echo "2.0.0 (Claude Code)" >"$w/version"
+  echo model-a >"$w/model"
+  : >"$w/plan"
+  cat >"$w/bin/claude" <<EOF
+#!/bin/sh
+W=$w
+EOF
+  cat >>"$w/bin/claude" <<'EOF'
+if [ "${1:-}" = --version ]; then cat "$W/version"; exit 0; fi
+printf '%s\n' "$*" >>"$W/log/args"
+env >>"$W/log/env"
+prompt=$(cat)
+printf '%s\n' "$prompt" | sed -n 1p >>"$W/log/prompts"
+case $prompt in
+  *"file named answer"*)
+    n=$(($(cat "$W/runs" 2>/dev/null || echo 0) + 1))
+    echo "$n" >"$W/runs"
+    a=$(sed -n "${n}p" "$W/plan")
+    echo "${a:-ok}" >answer
+    ;;
+  *versions.txt*)
+    if [ -f "$W/bump" ]; then sed 's/ 2026-01-01 / 2026-12-12 /' versions.txt >v.tmp && mv v.tmp versions.txt; fi
+    ;;
+esac
+printf '{"type":"result","result":"ok","total_cost_usd":0.01,"modelUsage":{"%s":{"costUSD":0.01}}}\n' "$(cat "$W/model")"
+EOF
+  cat >"$w/bin/gh" <<EOF
+#!/bin/sh
+W=$w
+EOF
+  cat >>"$w/bin/gh" <<'EOF'
+printf '%s\n' "$*" >>"$W/log/gh"
+while [ $# -gt 0 ]; do
+  if [ "$1" = --body-file ]; then cat "$2" >>"$W/log/body"; fi
+  shift
+done
+EOF
+  chmod +x "$w/bin/claude" "$w/bin/gh"
+  echo "$w"
+}
+
+# in_world W COMMAND...: run COMMAND with the loop's settings pointing into W.
+in_world() {
+  _w=$1
+  shift
+  USKN_LOOP_ROOT="$_w/clone" USKN_LOOP_CLAUDE="$_w/bin/claude" USKN_LOOP_GH="$_w/bin/gh" \
+    USKN_EVAL_TASKS="$_w/tasks" USKN_LOOP_TODAY=$TODAY USKN_LOOP_REPO=owner/repo "$@"
+}
+
+# seen W VERSION MODEL: the previous run saw this Claude Code version and this model.
+seen() {
+  mkdir -p "$1/clone/.harness/loop"
+  echo "$2" >"$1/clone/.harness/loop/claude-version"
+  echo "$3" >"$1/clone/.harness/loop/model"
+}
+
+# advance_main W: a new commit on origin's main; prints it.
+advance_main() {
+  echo change >>"$1/clone/plugin/skills/alpha/SKILL.md"
+  git -C "$1/clone" commit -q -am second
+  git -C "$1/clone" push -q origin main
+  git -C "$1/clone" fetch -q origin
+  git -C "$1/clone" rev-parse HEAD
+}
+
+# stale_entry W: main's version list gains an entry last checked in January.
+stale_entry() {
+  echo "action actions/old $SHA - 2026-01-01 - -" >>"$1/clone/versions.txt"
+  git -C "$1/clone" commit -q -am "古い項目"
+  git -C "$1/clone" push -q origin main main:stable
+  git -C "$1/clone" fetch -q origin
+}
+
+ref() {
+  git -C "$1/origin.git" rev-parse --verify --quiet "$2"
+}
+
+push_only_loop_and_stable() {
+  w=$(world)
+  c=$(advance_main "$w")
+  fails in_world "$w" sh "$LOOP" push "$c" refs/heads/main
+  fails in_world "$w" sh "$LOOP" push "$c" refs/heads/feature
+  fails in_world "$w" sh "$LOOP" push "$c" refs/heads/loopy
+  fails in_world "$w" sh "$LOOP" push "$c" refs/tags/loop/x
+  fails in_world "$w" sh "$LOOP" push "$c" loop/x
+  fails ref "$w" refs/heads/feature
+  fails ref "$w" refs/heads/loopy
+  in_world "$w" sh "$LOOP" push "$c" refs/heads/loop/x
+  test "$(ref "$w" refs/heads/loop/x)" = "$c"
+  in_world "$w" sh "$LOOP" push "$c" refs/heads/stable
+  test "$(ref "$w" refs/heads/stable)" = "$c"
+}
+
+pr_is_draft_with_results() {
+  w=$(world)
+  stale_entry "$w"
+  seen "$w" 2.0.0 model-a
+  touch "$w/bump"
+  in_world "$w" sh "$LOOP" run
+  grep -q '^pr create ' "$w/log/gh"
+  grep '^pr create ' "$w/log/gh" | grep -q -- '--draft'
+  fails grep -q '^issue create ' "$w/log/gh"
+  grep -q '評価の結果' "$w/log/body"
+  grep -q '| answer |' "$w/log/body"
+  # The change sits on a loop/ branch; main is as it was.
+  branch=$(git -C "$w/origin.git" for-each-ref --format='%(refname)' 'refs/heads/loop/*')
+  test -n "$branch"
+  git -C "$w/origin.git" show "$branch:versions.txt" | grep -q "actions/old $SHA - 2026-12-12"
+  test "$(ref "$w" refs/heads/main)" = "$(git -C "$w/clone" rev-parse HEAD)"
+}
+
+no_change_is_issue() {
+  w=$(world)
+  stale_entry "$w"
+  seen "$w" 2.0.0 model-a
+  in_world "$w" sh "$LOOP" run
+  grep -q '^issue create ' "$w/log/gh"
+  fails grep -q '^pr create ' "$w/log/gh"
+  grep -q 'actions/old' "$w/log/body"
+  test -z "$(git -C "$w/origin.git" for-each-ref 'refs/heads/loop/*')"
+}
+
+no_merge_command() {
+  for f in loop.sh eval.sh loop-agent.sh loop-lib.sh; do
+    test -f "$ROOT/scripts/$f"
+  done
+  set -- "$ROOT/scripts/loop.sh" "$ROOT/scripts/eval.sh" "$ROOT/scripts/loop-agent.sh" "$ROOT/scripts/loop-lib.sh"
+  fails grep -nE 'pr +(merge|ready)|/merge|ready_for_review|auto-?merge|draft=false' "$@"
+  # GitHub is reached only through "$gh", and only to open a draft pull request or an issue.
+  fails grep -nE '(^|[;&|(] *)gh +[a-z]' "$@"
+  grep -hE '"\$gh" ' "$@" >"$TMPDIR/gh-calls"
+  test -s "$TMPDIR/gh-calls"
+  fails grep -vE '"\$gh" (pr create --draft|issue create) ' "$TMPDIR/gh-calls"
+}
+
+advance_needs_pass() {
+  w=$(world)
+  first=$(ref "$w" refs/heads/stable)
+  c=$(advance_main "$w")
+  fails in_world "$w" sh "$LOOP" advance "$c"
+  test "$(ref "$w" refs/heads/stable)" = "$first"
+  # With the record of a pass, the same command moves the reference.
+  in_world "$w" sh "$EVAL" compare "$c" "$first"
+  in_world "$w" sh "$LOOP" advance "$c"
+  test "$(ref "$w" refs/heads/stable)" = "$c"
+  # A commit the evals failed is refused too.
+  w=$(world)
+  first=$(ref "$w" refs/heads/stable)
+  c=$(advance_main "$w")
+  printf '%s\n' ng ng ng >"$w/plan"
+  fails in_world "$w" sh "$EVAL" compare "$c" "$first"
+  fails in_world "$w" sh "$LOOP" advance "$c"
+  test "$(ref "$w" refs/heads/stable)" = "$first"
+}
+
+stable_follows_passing_main() {
+  w=$(world)
+  seen "$w" 2.0.0 model-a
+  c=$(advance_main "$w")
+  in_world "$w" sh "$LOOP" run
+  test "$(ref "$w" refs/heads/stable)" = "$c"
+  # A commit that fails stays behind.
+  w=$(world)
+  seen "$w" 2.0.0 model-a
+  first=$(ref "$w" refs/heads/stable)
+  advance_main "$w" >/dev/null
+  printf '%s\n' ng ng ng >"$w/plan"
+  in_world "$w" sh "$LOOP" run
+  test "$(ref "$w" refs/heads/stable)" = "$first"
+}
+
+follow_on_new_version() {
+  w=$(world)
+  seen "$w" 2.0.0 model-a
+  in_world "$w" sh "$LOOP" run
+  fails grep -q 'file named answer' "$w/log/prompts"
+  fails test -s "$w/log/gh"
+  w=$(world)
+  seen "$w" 1.0.0 model-a
+  in_world "$w" sh "$LOOP" run
+  grep -q 'file named answer' "$w/log/prompts"
+  grep '^issue create ' "$w/log/gh" | grep -q '追随'
+  grep -q '| answer |' "$w/log/body"
+  test "$(cat "$w/clone/.harness/loop/claude-version")" = 2.0.0
+}
+
+follow_lists_old_assumptions() {
+  w=$(world)
+  seen "$w" 1.0.0 model-a
+  in_world "$w" sh "$LOOP" run
+  grep -q '古い版で確かめた事実' "$w/log/body"
+  fails grep -q '今の版で確かめた事実' "$w/log/body"
+}
+
+remeasure_on_new_model() {
+  w=$(world)
+  seen "$w" 2.0.0 model-old
+  in_world "$w" sh "$LOOP" run
+  grep '^issue create ' "$w/log/gh" | grep -q '部品の測り直し'
+  grep -q '^| `plugin/skills/alpha` |' "$w/log/body"
+  grep -q '^| `plugin/skills/beta` |' "$w/log/body"
+  # Each part was left out of the plugin the agent was given, one at a time.
+  grep -q -- '--plugin-dir' "$w/log/args"
+  test "$(cat "$w/clone/.harness/loop/model")" = model-a
+  # The same model again: nothing is measured.
+  w=$(world)
+  seen "$w" 2.0.0 model-a
+  in_world "$w" sh "$LOOP" run
+  fails test -s "$w/log/gh"
+}
+
+# The report of a re-measurement where leaving out either part changes nothing.
+remeasure_report() {
+  w=$(world)
+  in_world "$w" sh "$LOOP" remeasure "$(ref "$w" refs/heads/stable)" >"$w/report"
+  cat "$w/report"
+}
+
+kept_part_not_proposed() {
+  remeasure_report >/dev/null
+  sed -n '/^## 退役の提案/,$p' "$w/report" >"$w/proposals"
+  grep -q 'plugin/skills/alpha' "$w/proposals"
+  fails grep -q 'plugin/skills/beta' "$w/proposals"
+}
+
+kept_part_still_measured() {
+  remeasure_report >/dev/null
+  sed '/^## 退役の提案/,$d' "$w/report" >"$w/results"
+  grep '^| `plugin/skills/beta` |' "$w/results" | grep -q '3/3'
+  grep '^| `plugin/skills/beta` |' "$w/results" | grep -q '残す'
+}
+
+stale_versions_listed() {
+  w=$(world)
+  printf '%s\n' "# kind name ref checksum checked platform url" \
+    "action actions/fresh $SHA - 2026-09-13 - -" \
+    "action actions/old $SHA - 2026-09-12 - -" \
+    "action actions/older $SHA - 2025-12-31 - -" >"$w/v.txt"
+  in_world "$w" sh "$LOOP" stale "$w/v.txt" >"$w/stale"
+  cat "$w/stale"
+  grep -q 'actions/old ' "$w/stale"
+  grep -q 'actions/older ' "$w/stale"
+  fails grep -q 'actions/fresh' "$w/stale"
+}
+
+agent_without_credentials() {
+  w=$(world)
+  mkdir "$w/work"
+  echo 'hello' >"$w/prompt"
+  GH_TOKEN=gh-secret GITHUB_TOKEN=github-secret GH_ENTERPRISE_TOKEN=x SSH_AUTH_SOCK=/nonexistent/agent.sock \
+    GIT_ASKPASS=/bin/echo GIT_SSH_COMMAND='ssh -i key' GITLAB_TOKEN=gl-secret \
+    in_world "$w" sh "$AGENT" "$w/work" "$w/prompt"
+  cat "$w/log/env" "$w/log/args"
+  fails grep -qE '^(GH_TOKEN|GH_ENTERPRISE_TOKEN|GITHUB_|GITLAB_|SSH_|GIT_ASKPASS|GIT_SSH)' "$w/log/env"
+  fails grep -q secret "$w/log/env"
+  # git finds no credential helper of the person's, and gh no sign-in.
+  grep -qx 'GIT_CONFIG_GLOBAL=/dev/null' "$w/log/env"
+  grep -qx 'GIT_TERMINAL_PROMPT=0' "$w/log/env"
+  grep -q '^GH_CONFIG_DIR=' "$w/log/env"
+  # A cost limit on every start.
+  grep -qE -- '--max-budget-usd [0-9]' "$w/log/args"
+  USKN_LOOP_BUDGET=1.5 in_world "$w" sh "$AGENT" "$w/work" "$w/prompt"
+  grep -q -- '--max-budget-usd 1.5' "$w/log/args"
+}
+
+no_api_key() {
+  w=$(world)
+  seen "$w" 1.0.0 model-old
+  ANTHROPIC_API_KEY=sk-secret ANTHROPIC_AUTH_TOKEN=tok-secret in_world "$w" sh "$LOOP" run
+  test -s "$w/log/env"
+  fails grep -qE '^ANTHROPIC_(API_KEY|AUTH_TOKEN)=' "$w/log/env"
+  fails grep -q secret "$w/log/env"
+}
+
+three_runs_and_noise() {
+  w=$(world)
+  first=$(ref "$w" refs/heads/stable)
+  c=$(advance_main "$w")
+  # The commit: 2 of 3. The base: 3 of 3, then 2 of 3, so the noise is 1 and a difference of 1 is none.
+  printf '%s\n' ok ok ng ok ok ok ok ok ng >"$w/plan"
+  in_world "$w" sh "$EVAL" compare "$c" "$first" >"$w/report"
+  cat "$w/report"
+  test "$(cat "$w/runs")" = 9
+  grep '^| answer |' "$w/report" | grep -q '差なし'
+  grep '^| answer |' "$w/report" | grep -q '2/3'
+  # Without noise, the same difference is a regression.
+  w=$(world)
+  first=$(ref "$w" refs/heads/stable)
+  c=$(advance_main "$w")
+  printf '%s\n' ok ok ng >"$w/plan"
+  fails in_world "$w" sh "$EVAL" compare "$c" "$first" >"$w/report"
+  cat "$w/report"
+  grep '^| answer |' "$w/report" | grep -q '悪化'
+}
+
+pass_recorded() {
+  w=$(world)
+  first=$(ref "$w" refs/heads/stable)
+  c=$(advance_main "$w")
+  fails in_world "$w" sh "$EVAL" passed "$c"
+  in_world "$w" sh "$EVAL" compare "$c" "$first"
+  in_world "$w" sh "$EVAL" passed "$c"
+  # The results are kept by commit: asking again runs nothing.
+  in_world "$w" sh "$EVAL" compare "$c" "$first"
+  test "$(cat "$w/runs")" = 9
+  w=$(world)
+  first=$(ref "$w" refs/heads/stable)
+  c=$(advance_main "$w")
+  printf '%s\n' ng ng ng >"$w/plan"
+  fails in_world "$w" sh "$EVAL" compare "$c" "$first"
+  fails in_world "$w" sh "$EVAL" passed "$c"
+}
+
+it "INV-12：ループの起動コマンドは、\`loop/\` で始まるブランチと \`stable\` の参照のほかへのpushを拒否する" push_only_loop_and_stable
+it "INV-12：ループの起動コマンドが開くPRは、draftであり、本文に評価の結果を含む" pr_is_draft_with_results
+it "INV-12：変更の無い結果は、PRではなくissueで出る" no_change_is_issue
+it "INV-12：ループのコマンドに、PRをマージするものとdraftを外すものが無い" no_merge_command
+it "INV-12：\`stable\` を進めるコマンドは、評価に合格した記録の無いコミットを拒否する" advance_needs_pass
+it "mainの新しいコミットが評価に合格したとき、\`stable\` がそのコミットへ進む" stable_follows_passing_main
+it "Claude Codeの版が前回の実行と違うとき、追随のループが評価を始める" follow_on_new_version
+it "追随のループの報告は、確かめた版が今の版より古い前提の一覧を含む" follow_lists_old_assumptions
+it "モデルが前回の実行と違うとき、部品の測り直しが、部品を1つずつ外した結果を出す" remeasure_on_new_model
+it "版の一覧の確かめた日付が90日より古い項目を、版の更新のループが挙げる" stale_versions_listed
+it "ループのエージェントの起動は、gitとGitHubの認証情報を渡さず、1回の費用の上限を付ける" agent_without_credentials
+it "ループの起動の環境に、APIキーの変数が無い" no_api_key
+it "所有者の指定がある部品は、退役の提案に出ない" kept_part_not_proposed
+it "所有者の指定がある部品も評価され、結果が報告に出る" kept_part_still_measured
+it "評価は同じ課題を3回実行し、ぶれの幅より小さい差を「差なし」と報告する" three_runs_and_noise
+it "どの課題にもぶれの幅を超える悪化が無いとき、評価はそのコミットを合格と記録する" pass_recorded
+finish
