@@ -8,4 +8,7 @@ and checks hold the rules it needs, and they win where they differ from this fil
 - To plan a change, use `/spec`. The owner approves with `/ok`.
 - For Japanese documents, use the `japanese-writing` skill; for English, `english-writing`.
 - For a merge request on GitLab, use the `gitlab-mr` skill. On GitHub, use the standard commands.
+- When `make verify` passes and nothing remains to settle, open a pull or merge request ready for review, not a draft.
+  When a question for the owner or planned work remains, open it as a draft, start its description with what
+  remains, and mark it ready once that is settled.
 - Keep temporary files under `$TMPDIR`.
