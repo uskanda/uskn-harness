@@ -263,6 +263,9 @@ Linuxでは、sandboxの中から開発サーバーのポートを開けない�
 
 スキルはどれも、名前と説明を持ち、500行以内にする。
 GitHubのcommit、push、PRには、Claude Codeの標準のコマンドを使う。
+PRとMRは、`make verify` が通り、所有者への確認点と残りの作業が無いとき、レビューできる状態で出す。
+どれかが残るときは、draftで出し、本文の冒頭に残りを書く。残りが片付いたら、draftを外す。
+改善のループのPRは、この規則の対象でなく、常にdraftで出す。
 面談のスキルは、外部の `mattpocock/skills` の `grilling` を、版を固定して参照する。
 プラグインは `plugin/` に置く。このリポジトリがmarketplaceを兼ねる。
 利用者は `claude plugin marketplace add uskanda/uskn-harness#stable` で、`stable` の参照を追う。

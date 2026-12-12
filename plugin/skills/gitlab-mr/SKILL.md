@@ -18,15 +18,17 @@ already uses is needed. On GitHub, use Claude Code's standard commands instead.
      -o merge_request.create \
      -o merge_request.target=<target-branch> \
      -o merge_request.title="<title>" \
-     -o merge_request.description="<summary>" \
-     -o merge_request.draft
+     -o merge_request.description="<summary>"
    ```
 
    - Keep the title under 72 characters, in the repository's commit-message language.
    - The description says what changed, why, and how it was checked. A push option cannot hold a line break, so
      keep it to one paragraph; add more in GitLab afterward if needed.
    - Add `-o merge_request.remove_source_branch` when the repository deletes merged branches.
-   - Leave out `merge_request.draft` only when the user asks for a ready merge request.
+   - Without more options the merge request opens ready for review.
+   - Add `-o merge_request.draft` only when something remains: a question for the owner, or planned work. Start
+     the description with what remains. A later push cannot remove the draft mark, so once that is settled, tell
+     the user to mark the merge request ready in GitLab.
 4. GitLab prints the merge request's URL in the push output (lines starting `remote:`). Give that URL to the user.
    If no URL appears, the server ignored the options: tell the user, with the push output.
 
