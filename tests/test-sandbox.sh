@@ -11,9 +11,10 @@
 DEV="$ROOT/tiers/dev/settings.json"
 UNTRUSTED="$ROOT/tiers/untrusted/settings.json"
 PROTECTED="$ROOT/templates/product/.claude/settings.json"
-UNPROTECTED="$ROOT/templates/product-unprotected/.claude/settings.json"
+HOOK="$ROOT/templates/product/.githooks/pre-push"
+UNPROTECTED_HOOK="$ROOT/templates/product-unprotected/.githooks/pre-push"
 TIERS="$DEV $UNTRUSTED"
-SHIPPED="$DEV $UNTRUSTED $PROTECTED $UNPROTECTED $ROOT/.claude/settings.json"
+SHIPPED="$DEV $UNTRUSTED $PROTECTED $ROOT/.claude/settings.json"
 
 # bash_denied SETTINGS COMMAND: COMMAND matches a Bash deny rule (a rule's `*` matches any text, as a shell glob does).
 bash_denied() {
@@ -95,8 +96,25 @@ fake_claude() {
   chmod +x "$1/claude"
 }
 
+# harness_copy DIR: a clone of the harness's launcher and tiers, as a git repository of its own.
+harness_copy() {
+  mkdir -p "$1"
+  cp -R "$ROOT/bin" "$ROOT/tiers" "$1/"
+  git init -q "$1"
+  git -C "$1" config user.email test@example.invalid
+  git -C "$1" config user.name test
+  git -C "$1" config commit.gpgsign false
+  git -C "$1" add -A
+  git -C "$1" commit -q -m 写し
+}
+
+# The launcher starts only from committed settings, so it runs from a copy whose settings are committed,
+# whatever the state of the working tree under test.
 run_untrusted() {
-  (PATH="$1:$PATH" GH_TOKEN=secret GITHUB_TOKEN=secret sh "$ROOT/bin/uskn-harness" untrusted --model probe)
+  _c=$(scratch)/clone
+  harness_copy "$_c"
+  (PATH="$1:$PATH" GH_TOKEN=secret GITHUB_TOKEN=secret MY_SERVICE_KEY=secret SSH_AUTH_SOCK=/sock \
+    sh "$_c/bin/uskn-harness" untrusted --model probe)
 }
 
 # arg_after DIR FLAG: the argument that follows FLAG.
@@ -111,8 +129,26 @@ untrusted_skips_user_layer() {
   grep -qxF -- --setting-sources "$d/args"
   case ",$(arg_after "$d" --setting-sources)," in *,user,*) echo "user layer loaded"; return 1 ;; esac
   cmp "$(arg_after "$d" --settings)" "$UNTRUSTED"
+  # Safe mode keeps the user layer's skills, plugins, hooks, and instructions out.
+  grep -qxF -- --safe-mode "$d/args"
   # The person's own arguments pass through.
   grep -qxF -- probe "$d/args"
+}
+
+untrusted_refuses_edited_settings() {
+  d=$(scratch)
+  fake_claude "$d"
+  c=$(scratch)/clone
+  harness_copy "$c"
+  (PATH="$d:$PATH" sh "$c/bin/uskn-harness" untrusted)
+  test -f "$d/args"
+  rm "$d/args"
+  # An edit left in the working tree: here, the push rules are gone.
+  grep -v 'git push' "$c/tiers/untrusted/settings.json" >"$c/new"
+  cp "$c/new" "$c/tiers/untrusted/settings.json"
+  fails sh -c 'PATH="$1:$PATH" sh "$2/bin/uskn-harness" untrusted 2>"$2.err"' x "$d" "$c"
+  test ! -e "$d/args"
+  grep -q 'tiers/untrusted/settings.json' "$c.err"
 }
 
 untrusted_no_push_allowlist() {
@@ -147,61 +183,96 @@ untrusted_hides_credentials() {
   grep -qx 'CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1' "$d/env"
 }
 
-# The PreToolUse command of a settings file, for the Bash tool.
-pre_tool_command() {
-  json_values "$1" 'hooks.PreToolUse[].hooks[].command' | head -n 1
+# The session keeps only the variables the launcher names, so a secret under any name stays behind.
+untrusted_passes_named_env_only() {
+  d=$(scratch)
+  fake_claude "$d"
+  run_untrusted "$d"
+  fails grep -q '^MY_SERVICE_KEY=' "$d/env"
+  fails grep -q '^SSH_AUTH_SOCK=' "$d/env"
+  grep -q '^HOME=' "$d/env"
+  grep -q '^PATH=' "$d/env"
 }
 
-# push_hook REPO REMOTE COMMAND: run the template's PreToolUse hook on a Bash call of COMMAND, in a session whose
-# CLAUDE_CODE_REMOTE is REMOTE ("" for unset). Prints the exit status.
-push_hook() {
-  _cmd=$(pre_tool_command "$UNPROTECTED")
-  _json=$(printf '%s' "$3" | sed 's/\\/\\\\/g; s/"/\\"/g')
-  printf '{"tool_name":"Bash","tool_input":{"command":"%s","description":"x"}}' "$_json" >"$1.in"
-  _st=0
-  if [ -n "$2" ]; then
-    (cd "$1" && CLAUDE_PROJECT_DIR=$1 CLAUDE_CODE_REMOTE=$2 sh -c "$_cmd" <"$1.in" >/dev/null 2>&1) || _st=$?
-  else
-    (cd "$1" && unset CLAUDE_CODE_REMOTE && CLAUDE_PROJECT_DIR=$1 sh -c "$_cmd" <"$1.in" >/dev/null 2>&1) || _st=$?
-  fi
-  echo "$_st"
+# Reads outside the project: the file tools refuse them, and so does the sandbox for the commands it runs.
+untrusted_blocks_outside_reads() {
+  json_has "$UNTRUSTED" permissions.blockReadsOutsideWorkingDirectories true
+  test -z "$(json_values "$UNTRUSTED" sandbox.filesystem.allowRead[])"
+  fails json_has "$UNTRUSTED" sandbox.filesystem.disabled true
 }
 
-product_repo() {
-  git init -q "$1"
-  git -C "$1" checkout -q -b "$2"
-  mkdir -p "$1/.claude"
-  cp -R "$ROOT/templates/product-unprotected/.claude/." "$1/.claude/"
+# guarded_repo DIR HOOK [CONF-LINES...]: a repository on `main` with a bare remote `origin` beside it, HOOK enabled
+# as its pre-push hook, and a verify target that passes. Branch `feature` is checked out, one commit ahead.
+guarded_repo() {
+  _d=$1
+  _hook=$2
+  shift 2
+  git init -q -b main "$_d"
+  git -C "$_d" config user.email test@example.invalid
+  git -C "$_d" config user.name test
+  git -C "$_d" config commit.gpgsign false
+  mkdir -p "$_d/.githooks"
+  cp "$_hook" "$_d/.githooks/pre-push"
+  chmod +x "$_d/.githooks/pre-push"
+  printf 'verify:\n\t@true\n' >"$_d/Makefile"
+  if [ $# -gt 0 ]; then printf '%s\n' "$@" >"$_d/harness.conf"; fi
+  git -C "$_d" add -A
+  git -C "$_d" commit -q -m 最初
+  git init -q --bare "$_d.git"
+  git -C "$_d" remote add origin "$_d.git"
+  git -C "$_d" config core.hooksPath .githooks
+  git -C "$_d" checkout -q -b feature
+  echo more >"$_d/more.txt"
+  git -C "$_d" add -A
+  git -C "$_d" commit -q -m 足す
 }
 
+# cloud_push DIR COMMAND: run COMMAND, a shell command line, in DIR as a cloud session would.
+cloud_push() {
+  (cd "$1" && CLAUDE_CODE_REMOTE=true sh -c "$2") >/dev/null 2>"$1.err"
+}
+
+# The hook sees the refs git is about to update, so the guard does not depend on how the command is written.
 unprotected_blocks_cloud_main_push() {
-  test -n "$(pre_tool_command "$UNPROTECTED")"
-  # The unprotected template holds the whole protected one.
-  json_paths "$PROTECTED" | while IFS= read -r line; do
-    json_paths "$UNPROTECTED" | grep -qxF -- "$line" || { echo "missing: $line"; exit 1; }
-  done
   r=$(scratch)/r
-  product_repo "$r" feature
-  for c in "git push origin main" "git push -u origin HEAD:main" "git push origin +feature:refs/heads/main" \
-    "git push origin :main" "git push --all origin" "cd x && git -C . push origin main" "git push 'origin' \"main\""; do
-    test "$(push_hook "$r" true "$c")" = 2 || { echo "not blocked: $c"; return 1; }
+  guarded_repo "$r" "$UNPROTECTED_HOOK"
+  git -C "$r" config alias.ship 'push origin HEAD:main'
+  for c in "git push origin feature:main" "git push -u origin HEAD:main" "git push origin +feature:refs/heads/main" \
+    "git push --all origin" 'git push origin "HEAD:$(echo main)"' 'b=main; git push origin "feature:$b"' \
+    "git ship" "git -c push.default=upstream -c branch.feature.remote=origin -c branch.feature.merge=refs/heads/main push" \
+    "sh -c 'git push origin feature:main'" "$(command -v git) push origin feature:main"; do
+    if cloud_push "$r" "$c"; then echo "not blocked: $c"; return 1; fi
+    grep -q '^pre-push: .*main' "$r.err" || { echo "no reason given: $c"; cat "$r.err"; return 1; }
+    if git -C "$r.git" rev-parse --verify -q main >/dev/null; then echo "main reached the remote: $c"; return 1; fi
   done
-  for c in "git push origin feature" "git push -u origin claude/main-fix" "git push" "git status" "echo main"; do
-    test "$(push_hook "$r" true "$c")" = 0 || { echo "blocked: $c"; return 1; }
-  done
+  # Other branches go through.
+  cloud_push "$r" "git push origin feature" || { echo "blocked: feature"; cat "$r.err"; return 1; }
+  cloud_push "$r" "git push origin feature:claude/main-fix" || { echo "blocked: claude/main-fix"; return 1; }
   # Outside a cloud session, nothing is blocked.
-  test "$(push_hook "$r" "" "git push origin main")" = 0
-  # On main, a push that names no branch pushes main.
-  m=$(scratch)/m
-  product_repo "$m" main
-  test "$(push_hook "$m" true "git push")" = 2
-  test "$(push_hook "$m" true "git push origin HEAD")" = 2
-  test "$(push_hook "$m" "" "git push")" = 0
+  (cd "$r" && unset CLAUDE_CODE_REMOTE && git push -q origin feature:main) 2>/dev/null
+  git -C "$r.git" rev-parse --verify -q main >/dev/null
+  # Deleting the branch is a push to it.
+  if cloud_push "$r" "git push origin :main"; then echo "not blocked: deletion"; return 1; fi
+  # The integration branch is the one the settings file declares.
+  t=$(scratch)/r
+  guarded_repo "$t" "$UNPROTECTED_HOOK" "base_branch = trunk"
+  if cloud_push "$t" "git push origin feature:trunk"; then echo "not blocked: trunk"; return 1; fi
+  cloud_push "$t" "git push origin feature:main" || { echo "blocked: main, which is not the integration branch"; return 1; }
 }
 
 protected_has_no_main_guard() {
-  test -z "$(pre_tool_command "$PROTECTED")"
-  test ! -e "$ROOT/templates/product/.claude/hooks"
+  fails grep -q 'CLAUDE_CODE_REMOTE' "$HOOK"
+  r=$(scratch)/r
+  guarded_repo "$r" "$HOOK"
+  cloud_push "$r" "git push origin feature:main"
+  git -C "$r.git" rev-parse --verify -q main >/dev/null
+  # The guarded hook is the other one plus the guard: it holds every line of it, in order.
+  grep -q 'CLAUDE_CODE_REMOTE' "$UNPROTECTED_HOOK"
+  test -z "$(diff "$HOOK" "$UNPROTECTED_HOOK" | grep '^<')"
+  # No settings the harness ships register a hook on the agent's commands for this.
+  for s in $SHIPPED; do
+    test -z "$(json_values "$s" 'hooks.PreToolUse[].hooks[].command')"
+  done
 }
 
 tests_stay_in_tmpdir() {
@@ -231,7 +302,10 @@ it "macOSの dev の設定は、手元のポートを開くことを許す" dev_
 it "uskn-harness untrusted の起動は、ユーザー層の設定を読み込まない" untrusted_skips_user_layer
 it "untrusted の設定は、pushとPRの作成を拒否し、接続先を許可の一覧に限る" untrusted_no_push_allowlist
 it "untrusted の設定は、認証情報の置き場の読み取りを拒否する" untrusted_hides_credentials
-it "ブランチ保護が無いと答えたリポジトリに置く設定は、クラウドのセッションからのmainへのpushを止める" unprotected_blocks_cloud_main_push
-it "ブランチ保護があると答えたリポジトリに置く設定は、mainへのpushを止める仕組みを含まない" protected_has_no_main_guard
+it "uskn-harness untrusted の起動は、名前を挙げた環境変数だけを渡す" untrusted_passes_named_env_only
+it "uskn-harness untrusted の起動は、cloneの設定にコミットしていない書き換えがあるとき、起動しない" untrusted_refuses_edited_settings
+it "untrusted の設定は、作業フォルダーの外の読み取りを拒否する" untrusted_blocks_outside_reads
+it "ブランチ保護が無いと答えたリポジトリに置くpre-pushのhookは、クラウドのセッションからの統合先のブランチへのpushを、コマンドの書き方によらず止める" unprotected_blocks_cloud_main_push
+it "ブランチ保護があると答えたリポジトリに置くpre-pushのhookと設定は、mainへのpushを止める仕組みを含まない" protected_has_no_main_guard
 it "テストが、\$TMPDIR の外に一時ファイルを作る書き方をしていない" tests_stay_in_tmpdir
 finish

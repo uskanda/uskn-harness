@@ -1,6 +1,6 @@
 #!/bin/sh
 # INV-13: append one line to the outcomes log: a timestamp, a check name, a kind from the closed list, and a count.
-# Nothing else is written: no prose, paths, or commands.
+# Nothing else is written to the log: no prose, paths, or commands.
 # Usage: record-outcome.sh CHECK KIND COUNT
 # The log is .harness/outcomes.log at the top of the repository; OUTCOMES_LOG overrides the path.
 set -eu
@@ -32,8 +32,14 @@ case $count in
 esac
 
 if [ -z "${OUTCOMES_LOG:-}" ]; then
+  # A hook's environment names the hook's repository; the log belongs to the repository the check runs in.
+  # shellcheck disable=SC2046
+  unset $(git rev-parse --local-env-vars)
   top=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
   OUTCOMES_LOG="$top/.harness/outcomes.log"
+  # The log's folder ignores itself, so a repository that has not listed it in .gitignore does not commit the log.
+  mkdir -p "$top/.harness"
+  [ -e "$top/.harness/.gitignore" ] || echo '*' >"$top/.harness/.gitignore"
 fi
 mkdir -p "$(dirname "$OUTCOMES_LOG")"
 printf '%s\t%s\t%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$check" "$kind" "$count" >>"$OUTCOMES_LOG"

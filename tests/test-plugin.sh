@@ -1,5 +1,7 @@
 #!/bin/sh
 # INV-10 and the plugin: the marketplace, the plugin's skills, and what the plugin must not carry.
+# The tests quote shell text, so `$` inside single quotes is meant literally.
+# shellcheck disable=SC2016
 # shellcheck source=tests/lib.sh
 . "$(dirname "$0")/lib.sh"
 # shellcheck source=tests/json-lib.sh
@@ -67,9 +69,21 @@ skills_well_formed() {
   done
 }
 
+# textlint starts `node` by name; the one install puts in the user layer is found only through PATH.
+textlint_command_finds_node() {
+  f="$PLUGIN/skills/japanese-writing/SKILL.md"
+  line=$(grep 'textlint --config' "$f")
+  test -n "$line"
+  case $line in
+    *'PATH="$HOME/.claude/uskn-harness/tools/bin:$PATH" textlint --config'*) ;;
+    *) echo "the tools folder is not put on PATH: $line"; return 1 ;;
+  esac
+}
+
 it "INV-10：プラグインがhookを持たない" no_hooks
 it "プラグインの定義が、Claude Codeの検証のコマンドを通る" validates
 it "marketplaceの定義が、このリポジトリのプラグインを指している" marketplace_points_here
 it "プラグインが、8つのスキルを含む" eight_skills
 it "スキルはどれも、名前と説明を持ち、500行以内である" skills_well_formed
+it "日本語の文章のスキルのtextlintのコマンドは、ユーザー層の道具のフォルダーを PATH の先頭に置く" textlint_command_finds_node
 finish

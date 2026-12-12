@@ -233,6 +233,141 @@ defaults_to_main() {
   has "$d" "check-change: base $fork"
 }
 
+code_change_with_test_removed() {
+  d=$(scratch)/r
+  conf_repo "$d"
+  calc "$d" 2
+  rm "$d/tests/test-calc.sh"
+  commit "$d" "コードを変え、落ちるテストを消す"
+  run_check "$d"
+  has "$d" "finding no-test"
+  # Removing a test alone needs an exemption as well.
+  e=$(scratch)/r
+  conf_repo "$e"
+  rm "$e/tests/test-calc.sh"
+  commit "$e" "テストを消す"
+  run_check "$e"
+  has "$e" "finding no-test"
+  git -C "$e" commit -q --amend --no-verify -m "テストを消す" -m "Test-Exempt: removal: 対象の機能を消した"
+  run_check "$e"
+  no_findings "$e"
+}
+
+# Paths that git would quote: Japanese letters and spaces.
+unusual_paths() {
+  d=$(scratch)/r
+  conf_repo "$d"
+  mkdir "$d/docs"
+  echo '設計' >"$d/docs/設計.md"
+  commit "$d" "文書を足す"
+  run_check "$d"
+  no_findings "$d"
+  has "$d" "check-change: documents only"
+  # A test whose name has a space and Japanese letters is run, and restored to the red commit's version.
+  printf '%s\n' 'test "$(sh src/calc.sh)" = 2' >"$d/tests/test 計算.sh"
+  commit "$d" "テストを書く（赤）"
+  calc "$d" 3
+  printf '%s\n' 'true' >"$d/tests/test 計算.sh"
+  commit "$d" "実装し、テストを緩める"
+  run_check "$d"
+  has "$d" "finding fails-after: tests/test 計算.sh"
+}
+
+# A clone that never fetched the integration branch has nothing to compare with.
+no_base_repo() {
+  new_repo "$1" "base_branch = trunk" "mode = $2" "tests = tests/*" "docs = *.md" "test_command = sh"
+  git -C "$1" checkout -q -b feature
+  calc "$1" 2
+  commit "$1" "コードだけを変える"
+}
+
+no_base_fails_in_enforce() {
+  d=$(scratch)/r
+  no_base_repo "$d" enforce
+  run_check "$d"
+  test "$(cat "$d.status")" = 1
+  grep -q '^check-change: .*trunk' "$d.out"
+  fails sh "$ROOT/scripts/check-invariant-change.sh" "$d" >"$d.inv"
+  grep -q '^check-invariant-change: .*trunk' "$d.inv"
+}
+
+no_base_is_reported() {
+  d=$(scratch)/r
+  no_base_repo "$d" report
+  run_check "$d"
+  test "$(cat "$d.status")" = 0
+  grep -q '^check-change: .*nothing was compared' "$d.out"
+  sh "$ROOT/scripts/check-invariant-change.sh" "$d" >"$d.inv"
+  grep -q '^check-invariant-change: .*nothing was compared' "$d.inv"
+  # A repository that has only its integration branch, and no remote yet, has nothing to compare even in enforce.
+  e=$(scratch)/r
+  new_repo "$e" "base_branch = main" "mode = enforce" "tests = tests/*" "test_command = sh"
+  run_check "$e"
+  test "$(cat "$e.status")" = 0
+  grep -q '^check-change: .*nothing was compared' "$e.out"
+}
+
+runs_tests_with_empty_home() {
+  d=$(scratch)/r
+  mark=$(scratch)/mark
+  h=$(scratch)/home
+  mkdir "$h"
+  echo mine >"$h/person.txt"
+  conf_repo "$d"
+  printf '%s\n' "ls -A \"\$HOME\" >>'$mark'; echo \"xdg=\${XDG_CONFIG_HOME:-}\" >>'$mark'" \
+    'test "$(sh src/calc.sh)" = 2' >"$d/tests/test-calc.sh"
+  commit "$d" "HOMEを見るテストを書く（赤）"
+  calc "$d" 2
+  commit "$d" "実装する"
+  HOME="$h" XDG_CONFIG_HOME="$h/.config" run_check "$d"
+  no_findings "$d"
+  test "$(cat "$mark")" = "$(printf 'xdg=\nxdg=')"
+}
+
+# What a test leaves in its temporary folder goes away with the check.
+leaves_no_temp_files() {
+  d=$(scratch)/r
+  where=$(scratch)/where
+  conf_repo "$d"
+  printf '%s\n' 't=$(mktemp -d "${TMPDIR:-/tmp}/uskn-test.XXXXXX")' "echo \"\$t\" >>'$where'" \
+    'test "$(sh src/calc.sh)" = 2' >"$d/tests/test-calc.sh"
+  commit "$d" "一時フォルダーを作るテストを書く（赤）"
+  calc "$d" 2
+  commit "$d" "実装する"
+  run_check "$d"
+  no_findings "$d"
+  test "$(wc -l <"$where" | tr -d ' ')" = 2
+  while IFS= read -r t; do
+    test ! -e "$t" || { echo "left behind: $t"; return 1; }
+  done <"$where"
+}
+
+failing_output_is_shown() {
+  d=$(scratch)/r
+  conf_repo "$d"
+  printf '%s\n' 'echo "期待は3、結果は $(sh src/calc.sh)"' 'test "$(sh src/calc.sh)" = 3' >"$d/tests/test-calc.sh"
+  commit "$d" "テストを書く（赤）"
+  calc "$d" 2
+  commit "$d" "実装する"
+  run_check "$d"
+  has "$d" "finding fails-after: tests/test-calc.sh"
+  grep -q '期待は3、結果は 2' "$d.out"
+}
+
+# The files that make the check, in this repository's settings.
+guarded_covers_test_machinery() {
+  (
+    root=$ROOT
+    # shellcheck source=scripts/harness-lib.sh
+    . "$ROOT/scripts/harness-lib.sh"
+    pat="$HARNESS_CONF $(conf guarded '')"
+    for f in tests/lib.sh tests/repo-lib.sh tests/json-lib.sh scripts/run-tests.sh .github/workflows/verify.yml \
+      scripts/check-change.sh harness.conf Makefile; do
+      matches "$f" "$pat" || { echo "not guarded: $f"; exit 1; }
+    done
+  )
+}
+
 it "コードとテストを変え、テストが前の木で失敗して後の木で通るとき、確認は指摘を出さない" caught_change_is_clean
 it "コードを変えてテストを変えていないとき、確認は指摘を出す" code_without_test
 it "足したテストが前の木でも通るとき、確認はそのテストの名前を指摘に出す" added_test_passes_before
@@ -251,4 +386,12 @@ it "コミットしていない変更は、確認の対象にならない" ignor
 it "gitを使うテストが、前の木と後の木のどちらでも実行できる" git_tests_run_in_both_trees
 it "統合先のブランチの上で直接作業しているとき、確認はリモートの先端を基底にする" on_integration_branch_uses_remote_tip
 it "統合先のブランチの宣言が無いとき、確認は main を統合先にする" defaults_to_main
+it "コードを変えて既存のテストを消した変更と、テストを消しただけの変更に、確認は指摘を出す" code_change_with_test_removed
+it "日本語や空白を含むパスのファイルを、確認は正しく分類し、実行し、復元する" unusual_paths
+it "enforce で、統合先のブランチを取得していないcloneでは、確認と Invariant-Change: の行の検査は失敗する" no_base_fails_in_enforce
+it "統合先のブランチと比べなかったとき、確認と Invariant-Change: の行の検査は、そのことを1行出す" no_base_is_reported
+it "確認は、テストを空の HOME で実行する" runs_tests_with_empty_home
+it "確認は、テストが作った一時ファイルを残さない" leaves_no_temp_files
+it "後の木で失敗したテストの出力の末尾が、指摘に添えられる" failing_output_is_shown
+it "このリポジトリの確認の仕組みのファイルの一覧が、テストの共通部品、テストの実行、CIの定義を含む" guarded_covers_test_machinery
 finish

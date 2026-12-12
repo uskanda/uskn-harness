@@ -75,9 +75,30 @@ duplicate_fails() {
   fails sh "$ROOT/scripts/check-invariants.sh" "$d/AGENTS.md" "$d/tests"
 }
 
+# A repository whose tests are not sh: the settings file says where the tests are and how a test is declared.
+other_language() {
+  d=$(scratch)/r
+  git init -q "$d"
+  mkdir -p "$d/spec/unit"
+  write_agents "$d" 01 02
+  printf '%s\n' 'tests = spec/*' 'test_name = ^[[:space:]]*test\("(.*)",.*$' >"$d/harness.conf"
+  printf '%s\n' 'test("INV-01: adds", () => {})' >"$d/spec/unit/add.test.js"
+  printf '%s\n' 'test("INV-02: subtracts", () => {})' >"$d/spec/sub.test.js"
+  (cd "$d" && sh "$ROOT/scripts/check-invariants.sh" AGENTS.md tests)
+  # A number in a comment is not a test carrying it.
+  printf '%s\n' '// INV-02 is checked elsewhere' 'test("subtracts", () => {})' >"$d/spec/sub.test.js"
+  fails sh -c 'cd "$1" && sh "$2/scripts/check-invariants.sh" AGENTS.md tests' x "$d" "$ROOT" >"$d.out"
+  grep -q 'INV-02 has no test' "$d.out"
+  # A number no invariant has is found in these tests too.
+  printf '%s\n' 'test("INV-02: subtracts", () => {})' 'test("INV-09: x", () => {})' >"$d/spec/sub.test.js"
+  fails sh -c 'cd "$1" && sh "$2/scripts/check-invariants.sh" AGENTS.md tests' x "$d" "$ROOT" >"$d.out"
+  grep -q 'INV-09' "$d.out"
+}
+
 it "INV-01：CLAUDE.md を追跡していない" no_claude_md
 it "INV-02：AGENTS.md の不変条件はどれも、その番号を名前かタグに持つテストを持つ" every_invariant_has_test
 it "INV-02：テストの持つ番号は、どれも AGENTS.md にある不変条件を指す" every_test_number_names_invariant
 it "INV-02：不変条件が31項目あるとき、検査が失敗する" thirty_one_fail
 it "INV-02：不変条件の番号が重複しているとき、検査が失敗する" duplicate_fails
+it "INV-02：不変条件とテストの対応の検査は、設定が宣言したテストのファイルと名前の書き方で番号を集める" other_language
 finish

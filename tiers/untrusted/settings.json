@@ -1,6 +1,7 @@
 {
   "permissions": {
     "blockWritesOutsideWorkingDirectories": true,
+    "blockReadsOutsideWorkingDirectories": true,
     "deny": [
       "Edit(./.claude/settings.json)",
       "Edit(./.claude/settings.local.json)",

@@ -54,6 +54,40 @@ base_commit() {
   done
 }
 
+# base_expected: succeed when a missing base means the integration branch was not fetched, not that there is none yet:
+# the work is on another branch, or the clone has a remote named origin.
+base_expected() {
+  _branch=$(conf base_branch main)
+  _current=$(git -C "$root" symbolic-ref --quiet --short HEAD 2>/dev/null || true)
+  [ "$_current" != "$_branch" ] || git -C "$root" remote | grep -qx origin
+}
+
+# test_files TESTS-DIR: print the test files, one path per line, as seen from $root. With a settings file in a git
+# work tree, they are the tracked and untracked files matching its `tests`; otherwise, every file under TESTS-DIR.
+test_files() {
+  if [ -f "$root/$HARNESS_CONF" ] && git -C "$root" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    _pat=$(conf tests 'test/* tests/*')
+    git -C "$root" -c core.quotePath=false ls-files --cached --others --exclude-standard |
+      while IFS= read -r _f; do
+        if matches "$_f" "$_pat" && [ -f "$root/$_f" ]; then printf '%s\n' "$_f"; fi
+      done
+  elif [ -d "$1" ]; then
+    find "$(cd "$1" && pwd)" -type f | sort
+  fi
+}
+
+# TEST_NAME: the default of the settings key `test_name`: an extended regular expression that matches the whole
+# line declaring a test; its first group is the test's name.
+TEST_NAME='^[[:space:]]*it "(.*)".*$'
+
+# test_names TESTS-DIR: print the name of every test in the test files.
+test_names() {
+  _re=$(conf test_name "$TEST_NAME" | sed 's|/|\\/|g')
+  test_files "$1" | while IFS= read -r _f; do
+    (cd "$root" && sed -nE "s/$_re/\\1/p" "$_f")
+  done
+}
+
 # trailers RANGE KEY: print the values of the trailer KEY in the non-merge commits of RANGE, one per line.
 trailers() {
   git -C "$root" log --no-merges --format='%(trailers:key='"$2"',valueonly,separator=%x0a)' "$1" | sed '/^$/d'

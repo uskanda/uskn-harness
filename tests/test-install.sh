@@ -49,8 +49,14 @@ setup_env() {
   : >"$W/versions.txt"
 }
 
+# A person's install: at a terminal they answer the question; here --yes answers it.
 install() {
-  HOME="$W/home" USKN_HARNESS_VERSIONS="$W/versions.txt" sh "$H" install "$@"
+  HOME="$W/home" USKN_HARNESS_VERSIONS="$W/versions.txt" sh "$H" install --yes "$@"
+}
+
+# The whole user layer, as paths with checksums.
+layer_state() {
+  (cd "$W/home" && find . \( -type f -o -type l \) | sort | while read -r f; do printf '%s %s\n' "$f" "$(cksum <"$f")"; done)
 }
 
 C() { echo "$W/home/.claude/$1"; }
@@ -153,10 +159,122 @@ instructions_size_checked() {
   fails sh "$ROOT/scripts/check-instructions.sh" "$d/big.md"
 }
 
+# What Claude Code does to the user settings when a plugin is installed: its own keys are added, and the keys move.
+plugin_rewrites_settings() {
+  {
+    echo '{'
+    echo '  "enabledPlugins": { "uskn-harness@uskn-harness": true },'
+    echo '  "extraKnownMarketplaces": { "uskn-harness": { "source": { "source": "github", "repo": "o/r" } } },'
+    sed -e '1d' "$ROOT/tiers/dev/settings.json"
+  } >"$(C settings.json)"
+}
+
+plugin_keys_survive() {
+  setup_env
+  install >/dev/null
+  plugin_rewrites_settings
+  before=$(layer_state)
+  install >"$W/out"
+  fails grep -q -e '^conflict' -e '^installed' -e '^+++ ' "$W/out"
+  test "$(layer_state)" = "$before"
+  grep -q enabledPlugins "$(C settings.json)"
+}
+
+changed_managed_file_is_conflict() {
+  setup_env
+  install >/dev/null
+  # Someone, or some program, changes what install wrote: here a deny rule is gone and a plugin is enabled.
+  plugin_rewrites_settings
+  grep -v 'uskn-harness init' "$(C settings.json)" >"$W/new"
+  cp "$W/new" "$(C settings.json)"
+  echo '# mine' >>"$(C CLAUDE.md)"
+  before=$(layer_state)
+  fails install >"$W/out"
+  grep -q '^conflict: settings.json' "$W/out"
+  grep -q '^conflict: CLAUDE.md' "$W/out"
+  test "$(layer_state)" = "$before"
+  # --adopt backs both up before it overwrites them.
+  install --adopt >"$W/out"
+  backup=$(sed -n 's/^backed up: settings.json -> //p' "$W/out")
+  grep -q enabledPlugins "$backup"
+  grep -q '^backed up: CLAUDE.md' "$W/out"
+  cmp "$(C settings.json)" "$ROOT/tiers/dev/settings.json"
+}
+
+link_target_untouched() {
+  setup_env
+  mkdir -p "$W/home/.claude" "$W/elsewhere"
+  echo '{"mine": true}' >"$W/elsewhere/settings.json"
+  ln -s "$W/elsewhere/settings.json" "$(C settings.json)"
+  fails install --adopt >"$W/out"
+  grep -q '^conflict: settings.json' "$W/out"
+  test "$(cat "$W/elsewhere/settings.json")" = '{"mine": true}'
+  test -L "$(C settings.json)"
+}
+
+linked_folder_untouched() {
+  setup_env
+  r=$(scratch)
+  sha=$(skill_repo "$r")
+  echo "skill probe $sha - 2026-12-11 - file://$r#skills/probe" >"$W/versions.txt"
+  mkdir -p "$W/home/.claude/skills" "$W/elsewhere/probe"
+  ln -s "$W/elsewhere/probe" "$(C skills/probe)"
+  fails install >"$W/out"
+  grep -q '^conflict: skills/probe/SKILL.md' "$W/out"
+  test -z "$(find "$W/elsewhere" -type f | head -n 1)"
+  fails install --adopt >"$W/out"
+  test -z "$(find "$W/elsewhere" -type f | head -n 1)"
+}
+
+dropped_skill_removed() {
+  setup_env
+  r=$(scratch)
+  sha=$(skill_repo "$r")
+  echo "skill probe $sha - 2026-12-11 - file://$r#skills/probe" >"$W/versions.txt"
+  install >/dev/null
+  test -f "$(C skills/probe/SKILL.md)"
+  : >"$W/versions.txt"
+  # The removal is shown first, and --dry-run removes nothing.
+  install --dry-run >"$W/out"
+  grep -q '^will remove: skills/probe/SKILL.md' "$W/out"
+  test -f "$(C skills/probe/SKILL.md)"
+  install >"$W/out"
+  l=$(grep -n '^will remove: skills/probe/SKILL.md' "$W/out" | cut -d: -f1)
+  w=$(grep -n '^removed: skills/probe/SKILL.md' "$W/out" | cut -d: -f1)
+  test "$l" -lt "$w"
+  test ! -e "$(C skills/probe)"
+  fails grep -q 'skills/probe' "$(C uskn-harness/managed)"
+  # A file the person changed is left, and named.
+  echo "skill probe $sha - 2026-12-11 - file://$r#skills/probe" >"$W/versions.txt"
+  install >/dev/null
+  echo '# mine' >>"$(C skills/probe/SKILL.md)"
+  : >"$W/versions.txt"
+  fails install >"$W/out"
+  grep -q '^conflict: skills/probe/SKILL.md' "$W/out"
+  test -f "$(C skills/probe/SKILL.md)"
+}
+
+needs_a_person() {
+  setup_env
+  # Away from a terminal and without --yes, the changes are shown and nothing is written.
+  fails env HOME="$W/home" USKN_HARNESS_VERSIONS="$W/versions.txt" sh "$H" install </dev/null >"$W/out" 2>&1
+  grep -q '^+++ .*settings.json' "$W/out"
+  test -z "$(find "$W/home" -mindepth 1 | head -n 1)"
+  # With nothing to write, there is nothing to agree to.
+  install >/dev/null
+  HOME="$W/home" USKN_HARNESS_VERSIONS="$W/versions.txt" sh "$H" install </dev/null >"$W/out" 2>&1
+}
+
 it "INV-11：install --dry-run は、書く予定の差分を出力し、ファイルを1つも変えない" dry_run_writes_nothing
 it "INV-11：install は、書く前に差分を出力する" diff_before_write
 it "INV-11：install は、管理の印が無い既存のファイルを変えず、衝突として知らせる" conflict_left_alone
 it "INV-11：install --adopt は、衝突したファイルを退避してから書き、退避先を出力する" adopt_backs_up
+it "INV-11：install は、置いた後にほかの手で書き換えられたファイルを上書きせず、衝突として知らせる" changed_managed_file_is_conflict
+it "INV-11：install は、置き先がリンクのとき、リンク先を書き換えず、衝突として知らせる" link_target_untouched
+it "INV-11：install は、置き先までのフォルダーがリンクのとき、リンク先へ書かず、衝突として知らせる" linked_folder_untouched
+it "INV-11：install は、端末でなく --yes も無いとき、差分を出力して何も書かない" needs_a_person
+it "install は、プラグインの導入で設定に足されたキーを残し、ハーネスの置くキーが同じなら何も変えない" plugin_keys_survive
+it "install は、版の一覧から外れた外部のスキルを、消す前に示してから消す" dropped_skill_removed
 it "install を2回続けて実行すると、2回目は何も変えない" second_run_changes_nothing
 it "install は、dev の設定、untrusted の設定、共通の指示、版の一覧にある外部のスキルを置く" places_everything
 it "install は、版の一覧と違う版の道具を入れない" only_listed_versions

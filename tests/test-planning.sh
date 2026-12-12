@@ -4,11 +4,13 @@
 . "$(dirname "$0")/lib.sh"
 
 # plan_repo DIR: a repository with an AGENTS.md holding INV-01, a test named 足し算が合う, and an empty plans/.
+# As in most repositories, the file that sorts last is not a test.
 plan_repo() {
   git init -q "$1"
   mkdir -p "$1/tests" "$1/plans/done"
   printf '%s\n' '## Hard constraints' '- INV-01: rule.' '## Tests' >"$1/AGENTS.md"
   printf '%s\n' 'it "足し算が合う" add' >"$1/tests/test-calc.sh"
+  echo 'x 1.0' >"$1/versions.txt"
 }
 
 # write_table FILE VERDICT ROW...: a decision table preceded by VERDICT (no verdict line when it is empty).
@@ -97,6 +99,19 @@ done_invariant_exists() {
   fails check_plans "$d"
 }
 
+done_passes_whatever_sorts_last() {
+  d=$(scratch)
+  plan_repo "$d"
+  test "$(git -C "$d" ls-files --cached --others --exclude-standard | tail -n 1)" = versions.txt
+  write_table "$d/plans/done/a/decisions.md" "$VERDICT" \
+    "| Q1 | 置き場 | A | 振る舞い | 足し算が合う |" "| Q2 | 名前 | B | 不変条件 | INV-01 |"
+  check_plans "$d" >"$d.out" 2>&1 || { cat "$d.out"; echo "check-plans failed"; return 1; }
+  # A failure names its reason.
+  write_table "$d/plans/done/a/decisions.md" "$VERDICT" "| Q1 | 置き場 | A | 振る舞い | 引き算が合う |"
+  fails check_plans "$d" >"$d.out" 2>&1
+  grep -q '引き算が合う' "$d.out"
+}
+
 open_plan_needs_no_test() {
   d=$(scratch)
   plan_repo "$d"
@@ -157,6 +172,7 @@ it "段が 振る舞い の行の参照が空のとき、検査が失敗する" 
 it "段が 不変条件 の行の参照が INV-xx の形でないとき、検査が失敗する" invariant_ref_form
 it "終わった計画の表で、振る舞い の行の参照するテストが実在しないとき、検査が失敗する" done_behavior_test_exists
 it "終わった計画の表で、不変条件 の行の参照する番号が AGENTS.md に無いとき、検査が失敗する" done_invariant_exists
+it "終わった計画の検査は、参照が実在すれば、リポジトリの最後のファイルがテストでなくても合格する" done_passes_whatever_sorts_last
 it "進行中の計画の表では、参照するテストがまだ無くても合格になる" open_plan_needs_no_test
 it "plans/ の直下か plans/done/ の直下の計画のフォルダーに決定の表が無いとき、検査が失敗する" plan_folder_needs_table
 it "AGENTS.md に Planning convention: の行があるリポジトリでは、plans/ の検査は何も確かめずに合格する" own_convention_skips

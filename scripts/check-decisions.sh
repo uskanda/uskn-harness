@@ -68,8 +68,13 @@ tests_pat=$(conf tests 'test/* tests/*')
 # The text of every test file, with backslashes removed so an escaped name matches its plain form.
 corpus=$(mktemp "${TMPDIR:-/tmp}/uskn-decisions.XXXXXX")
 trap 'rm -f "$corpus"' EXIT INT TERM
-git -C "$root" ls-files --cached --others --exclude-standard | while IFS= read -r path; do
-  matches "$path" "$tests_pat" && [ -f "$root/$path" ] && sed 's/\\//g' "$root/$path"
+# A hook's environment names the hook's repository (GIT_DIR and its relatives); drop it, so git looks at $root.
+# shellcheck disable=SC2046
+unset $(git rev-parse --local-env-vars)
+git -C "$root" -c core.quotePath=false ls-files --cached --others --exclude-standard | while IFS= read -r path; do
+  if matches "$path" "$tests_pat" && [ -f "$root/$path" ]; then
+    sed 's/\\//g' "$root/$path"
+  fi
 done >"$corpus"
 
 status=0

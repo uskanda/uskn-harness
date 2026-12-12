@@ -70,6 +70,27 @@ settings_deny_no_verify() {
   fails denied "$s" "git push"
 }
 
+settings_deny_hook_bypass() {
+  for s in "$TEMPLATE/.claude/settings.json" "$ROOT/.claude/settings.json"; do
+    # Git takes any unambiguous abbreviation of --no-verify.
+    denied "$s" "git push --no-verif"
+    denied "$s" "git push origin feature --no-v"
+    denied "$s" "git -C repo push --no-verif origin feature"
+    # Pointing git at another hooks folder skips the hook as well.
+    denied "$s" "git -c core.hooksPath=/dev/null push"
+    denied "$s" "git config core.hooksPath /dev/null"
+    fails denied "$s" "git push origin feature"
+    fails denied "$s" "git push -u origin feature"
+  done
+}
+
+# The agent does not edit the hook that checks its pushes.
+settings_deny_hook_edit() {
+  for s in "$TEMPLATE/.claude/settings.json" "$ROOT/.claude/settings.json"; do
+    grep -q '^[[:space:]]*"Edit(\./\.githooks/\*\*)",\{0,1\}[[:space:]]*$' "$s" || { echo "no rule in $s"; return 1; }
+  done
+}
+
 # Print the lines of a settings file that carry a value, without a trailing comma.
 setting_lines() {
   grep '"' "$1" | sed 's/^[[:space:]]*//; s/,[[:space:]]*$//'
@@ -126,11 +147,124 @@ invariant_change_needs_trailer() {
   (cd "$ROOT" && make -n verify) | grep -q 'check-invariant-change.sh'
 }
 
+# pushing_repo DIR [CONF-LINES...]: a repository on `main` with one commit, a bare remote `origin` beside it, the
+# template's hook enabled, and a Makefile whose verify runs DIR/check.sh (which does nothing until a test writes it).
+pushing_repo() {
+  _d=$1
+  shift
+  git init -q -b main "$_d"
+  git -C "$_d" config user.email test@example.invalid
+  git -C "$_d" config user.name outer
+  git -C "$_d" config commit.gpgsign false
+  mkdir -p "$_d/.githooks"
+  cp "$TEMPLATE/.githooks/pre-push" "$_d/.githooks/pre-push"
+  chmod +x "$_d/.githooks/pre-push"
+  printf 'verify:\n\t@sh check.sh\n' >"$_d/Makefile"
+  : >"$_d/check.sh"
+  if [ $# -gt 0 ]; then printf '%s\n' "$@" >"$_d/harness.conf"; fi
+  git -C "$_d" add -A
+  git -C "$_d" commit -q -m 最初
+  git init -q --bare "$_d.git"
+  git -C "$_d" remote add origin "$_d.git"
+  git -C "$_d" config core.hooksPath .githooks
+}
+
+# The checks and tests of a repository make repositories of their own. Pushed from a linked worktree, they must
+# not touch the repository the push came from.
+worktree_push_leaves_repo() {
+  d=$(scratch)/r
+  pushing_repo "$d"
+  inner=$(scratch)
+  printf '%s\n' "git init -q '$inner/x'" "git -C '$inner/x' config user.name inner" \
+    "git -C '$inner/x' config core.bare true" >"$d/check.sh"
+  git -C "$d" commit -q -am 検査を書く
+  before=$(git -C "$d" rev-parse main)
+  git -C "$d" worktree add -q -b feature "$d.wt"
+  (cd "$d.wt" && git push -q origin feature) 2>&1
+  test "$(git -C "$d" config user.name)" = outer
+  test "$(git -C "$d" config core.bare)" = false
+  test "$(git -C "$d" rev-parse main)" = "$before"
+  test "$(git -C "$d.git" rev-parse feature)" = "$before"
+  test "$(git -C "$inner/x" config user.name)" = inner
+}
+
+# The same environment reaches a check or a test run that another hook starts.
+git_dir_ignored_by_checks() {
+  v=$(scratch)/victim
+  conf_repo "$v"
+  before=$(git -C "$v" rev-parse HEAD)
+  # The usual test run.
+  t=$(scratch)
+  inner=$(scratch)
+  printf '%s\n' "git init -q '$inner/x'" "git -C '$inner/x' config user.name inner" >"$t/test-x.sh"
+  GIT_DIR="$v/.git" sh "$ROOT/scripts/run-tests.sh" "$t"
+  test "$(git -C "$v" config user.name)" = test
+  test "$(git -C "$inner/x" config user.name)" = inner
+  # The change check, on another repository.
+  d=$(scratch)/r
+  conf_repo "$d"
+  expect "$d" 2
+  commit "$d" "テストを書く（赤）"
+  calc "$d" 2
+  commit "$d" "実装する"
+  GIT_DIR="$v/.git" run_check "$d"
+  no_findings "$d"
+  has "$d" "check-change: base $(git -C "$d" rev-parse main)"
+  test "$(git -C "$v" rev-parse HEAD)" = "$before"
+  test -z "$(git -C "$v" status --porcelain)"
+}
+
+# The hook checks the working tree. It says so when that is not what is pushed.
+push_of_other_commit() {
+  d=$(scratch)/r
+  pushing_repo "$d"
+  git -C "$d" checkout -q -b feature
+  echo more >"$d/more.txt"
+  git -C "$d" add -A
+  git -C "$d" commit -q -m 足す
+  # Pushing HEAD: no notice.
+  (cd "$d" && git push -q origin feature) 2>"$d.err"
+  fails grep -q 'not HEAD' "$d.err"
+  # Pushing another branch from here: a notice, and the push goes through.
+  (cd "$d" && git push -q origin main) 2>"$d.err"
+  grep -q '^pre-push: .*not HEAD' "$d.err"
+  git -C "$d.git" rev-parse --verify -q main >/dev/null
+  # In enforce mode, the same push fails.
+  e=$(scratch)/r
+  pushing_repo "$e" "mode = enforce"
+  git -C "$e" checkout -q -b feature
+  echo more >"$e/more.txt"
+  git -C "$e" add -A
+  git -C "$e" commit -q -m 足す
+  fails sh -c 'cd "$1" && git push -q origin main 2>"$1.err"' x "$e"
+  grep -q '^pre-push: .*not HEAD' "$e.err"
+  fails git -C "$e.git" rev-parse --verify -q main
+  (cd "$e" && git push -q origin feature) 2>"$e.err"
+}
+
+push_with_uncommitted_changes() {
+  d=$(scratch)/r
+  pushing_repo "$d"
+  (cd "$d" && git push -q origin main) 2>"$d.err"
+  fails grep -q 'uncommitted' "$d.err"
+  echo stray >"$d/stray.txt"
+  git -C "$d" checkout -q -b feature
+  (cd "$d" && git push -q origin feature) 2>"$d.err"
+  grep -q '^pre-push: .*uncommitted' "$d.err"
+  git -C "$d.git" rev-parse --verify -q feature >/dev/null
+}
+
 it "INV-07：ひな形のpre-pushのhookが、make verify-fast の後に make verify を呼ぶ" fast_then_verify
 it "INV-07：make verify-fast が無いリポジトリでは、ひな形のpre-pushのhookは make verify だけを呼ぶ" verify_only_without_fast
 it "INV-07：ひな形の設定が、エージェントの git push --no-verify を拒否する" settings_deny_no_verify
 it "INV-07：このリポジトリのpre-pushのhookと設定が、ひな形の内容を含む" repo_contains_template
+it "INV-07：設定が、エージェントによるpre-pushのhookのファイルの編集を拒否する" settings_deny_hook_edit
+it "INV-07：設定が、--no-verify の省略形と、hookの置き場を差し替える書き方を拒否する" settings_deny_hook_bypass
 it "make verify-fast が失敗したとき、pre-pushのhookは make verify を実行せずに失敗する" fast_failure_stops
 it "ひな形の設定が、セッションの開始時にpre-pushのhookを有効にする" session_start_enables_hook
+it "linked worktreeからのpushで、pre-pushのhookの検証は、元のリポジトリを書き換えない" worktree_push_leaves_repo
+it "GIT_DIR が渡されていても、テストの実行と変更の確認は、そのリポジトリを書き換えない" git_dir_ignored_by_checks
+it "送るコミットが HEAD と違うとき、pre-pushのhookはそのことを知らせ、enforce では失敗する" push_of_other_commit
+it "作業ツリーにコミットしていない変更があるとき、pre-pushのhookはそのことを知らせる" push_with_uncommitted_changes
 it "不変条件の節を変えるコミットに Invariant-Change: の行が無いとき、make verify が失敗する" invariant_change_needs_trailer
 finish
