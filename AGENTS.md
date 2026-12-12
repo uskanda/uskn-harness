@@ -49,8 +49,3 @@ and tests, follow the code and tests and say so.
 ## Language
 
 `AGENTS.md`, skills, and code comments are English. README, ADRs, commit messages, and test names are Japanese.
-
-## Building (temporary)
-
-The harness is still being built. `build/README.md` holds the stages, the invariants each stage adds to this file,
-and the rules that apply only while building. This section and `build/` are deleted when the last stage is done.
