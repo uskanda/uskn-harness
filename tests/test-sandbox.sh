@@ -1,6 +1,6 @@
 #!/bin/sh
 # INV-08 and INV-09: the sandbox tiers `dev` and `untrusted`, the `untrusted` launcher, and the settings the
-# harness ships. These tests read the settings; docs/assumptions.md lists what was checked on a real Claude Code.
+# harness ships. These tests read the settings; build/README.md「確かめること」checks that Claude Code obeys them.
 # The tests write small shell scripts and settings rules, so `$` and `~` inside single quotes are meant literally.
 # shellcheck disable=SC2016,SC2088
 # shellcheck source=tests/lib.sh
