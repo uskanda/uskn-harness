@@ -238,7 +238,15 @@ EOF
 
 Test-Exempt: config: 版の一覧の値だけを変える"
     commit=$(git -C "$wt" rev-parse HEAD)
-    sh "$here/eval.sh" compare "$commit" "$2" >"$tmp/report" || true
+    measured=0
+    sh "$here/eval.sh" compare "$commit" "$2" >"$tmp/report" || measured=$?
+    if [ "$measured" = 4 ]; then
+      # Measured nothing: no pull request, and not marked as reported, so the next run tries again.
+      say "the evals of the version change measured nothing; no pull request this run"
+      git -C "$root" worktree remove --force "$wt"
+      rm -rf "$tmp"
+      return 1
+    fi
     {
       echo
       cat "$tmp/report"
@@ -285,13 +293,26 @@ run() {
   stable=$(git -C "$root" rev-parse refs/remotes/origin/stable)
 
   # A new commit on main is evaluated; stable moves to it when it passes.
+  # A start that ended with the API's error measured nothing (eval.sh exits 4): the run stops there, so the other
+  # loops do not meet the same limit, and the next run measures again.
   if [ "$main" != "$stable" ]; then
-    if sh "$here/eval.sh" compare "$main" "$stable" >/dev/null; then
-      advance "$main"
-      stable=$main
-    else
-      say "main ($main) did not pass the evals; stable stays at $stable"
-    fi
+    measured=0
+    sh "$here/eval.sh" compare "$main" "$stable" >/dev/null 2>"$state/loop/eval.err" || measured=$?
+    cat "$state/loop/eval.err" >&2
+    reason=$(sed -n 's/^eval: //p' "$state/loop/eval.err" | sed -n 1p)
+    rm -f "$state/loop/eval.err"
+    case $measured in
+      0)
+        advance "$main"
+        stable=$main
+        ;;
+      4)
+        say "the evals of main ($main) measured nothing: $reason"
+        say "stable stays at $stable; the next run measures again"
+        return 1
+        ;;
+      *) say "main ($main) did not pass the evals; stable stays at $stable" ;;
+    esac
   fi
 
   if [ -n "$prev_version" ] && { [ "$version" != "$prev_version" ] || [ "$model" != "$prev_model" ]; }; then
