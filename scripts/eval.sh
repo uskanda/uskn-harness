@@ -1,7 +1,7 @@
 #!/bin/sh
 # The evals (README「評価」): run every task three times on the parts of a commit, and compare with a base.
 # Usage: eval.sh score COMMIT SET [WITHOUT]   print `task passes` for one set of runs; kept, so asked once
-#        eval.sh compare COMMIT BASE          print the report; record pass or fail for COMMIT; exit 1 on fail
+#        eval.sh compare COMMIT BASE          print the report; record pass or fail; exit 1 on fail, 4 unmeasured
 #        eval.sh passed COMMIT                succeed when COMMIT has the record of a pass
 #        eval.sh report COMMIT                print the report compare wrote for COMMIT
 # USKN_EVAL_TASKS is a checkout of the tasks: tasks/<name>/prompt.md and tasks/<name>/grade.sh, and optionally
@@ -15,6 +15,9 @@
 #   A value the start's output does not hold is `-`.
 # A failed run is kept under evals/failed/<set of runs>/<task>-<run>/: the working folder (work), what the agent
 #   start printed (agent.out), and what the grading printed (grade.out). Nothing removes them.
+# A start that ended with the API's error (its output holds an api_error_status, as at the usage limit) measured
+#   nothing: it is not graded, the set of runs is not kept, and the eval stops with exit status 4, so no pass or
+#   fail is recorded and a later eval runs that set again.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=scripts/loop-lib.sh
@@ -70,6 +73,21 @@ log_cost() {
       printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", now, set, task, run, cost, ms, used
     }
   ' "$4" >>"$state/evals/costs.tsv"
+}
+
+# api_error OUTPUT: print the status and the kind of the API's error the agent start's output ends with, or nothing.
+api_error() {
+  LC_ALL=C awk '
+    match($0, /"api_error_status" *: *[0-9]+/) {
+      status = substr($0, RSTART, RLENGTH); sub(/^.*: */, "", status)
+      kind = ""
+      if (match($0, /"api_error" *: *"[^"]*"/) || match($0, /"api_error_type" *: *"[^"]*"/)) {
+        kind = substr($0, RSTART, RLENGTH); sub(/^[^:]*: *"/, "", kind); sub(/"$/, "", kind)
+      }
+      found = status (kind == "" ? "" : " " kind)
+    }
+    END { if (found != "") print found }
+  ' "$1"
 }
 
 # cost_line SET...: print the report's line of the cost and the time of these sets of runs, from the cost log.
@@ -130,6 +148,13 @@ run_set() {
       if [ -f "$src/tiers/dev/settings.json" ]; then set -- "$@" --settings "$src/tiers/dev/settings.json"; fi
       sh "$here/loop-agent.sh" "$dir" "$t/prompt.md" "$@" >"$dir.out" 2>&1 || true
       log_cost "$(basename "$out")" "$name" "$i" "$dir.out"
+      api_error=$(api_error "$dir.out")
+      if [ -n "$api_error" ]; then
+        echo "eval: the agent start of $name, run $i, ended with the API's error ($api_error);" \
+          "the set $(basename "$out") is not kept" >&2
+        rm -rf "$work"
+        exit 4
+      fi
       if (cd "$dir" && scrubbed sh "$t/grade.sh" "$dir") >"$dir.grade" 2>&1; then
         pass=$((pass + 1))
       else
@@ -162,9 +187,13 @@ score() {
 }
 
 # missing_tasks COMMIT: print the eval tasks the commit's ledger names that the tasks checkout does not have.
+# A row with the owner's mark is left out: the owner keeps that part, measured or not.
 missing_tasks() {
   git -C "$root" show "$1:docs/parts.md" 2>/dev/null |
-    grep -o 'eval: [a-z0-9-]*' | sed 's/^eval: //' | sort -u |
+    LC_ALL=C awk -F '|' '
+      function trim(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
+      /^\|/ && NF == 7 && trim($6) == "" { print $4 }
+    ' | grep -o 'eval: [a-z0-9-]*' | sed 's/^eval: //' | sort -u |
     while read -r name; do
       [ -f "$USKN_EVAL_TASKS/tasks/$name/prompt.md" ] || echo "$name"
     done
@@ -175,6 +204,7 @@ compare() {
   base=$(commit_of "$2")
   if [ ! -f "$state/evals/$commit.result" ]; then
     tmp=$(mktemp -d "${TMPDIR:-/tmp}/uskn-compare.XXXXXX")
+    trap 'rm -rf "$tmp"' EXIT
     score "$commit" 1 >"$tmp/c"
     score "$base" 1 >"$tmp/b1"
     score "$base" 2 >"$tmp/b2"
