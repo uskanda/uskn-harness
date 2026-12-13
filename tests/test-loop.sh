@@ -21,7 +21,8 @@ SHA=3d3c42e5aac5ba805825da76410c181273ba90b1
 #                 docs/parts.md (skills alpha and beta; beta carries the owner's mark), plugin/skills/{alpha,beta}
 #   W/tasks       one eval task, `answer`: the agent writes `ok` into the file `answer`
 #   W/bin         claude and gh stand-ins; W/version and W/model are what claude reports; line N of W/plan is what
-#                 the Nth eval run writes into `answer` (`ok` when the plan is shorter)
+#                 the Nth eval run writes into `answer` (`ok` when the plan is shorter); `limit` there makes that
+#                 start end with the API's error instead
 #   W/log         args, env, prompts (first lines), gh (arguments), body (the body files gh was given)
 world() {
   w=$(scratch)
@@ -72,6 +73,12 @@ case $prompt in
     echo "$n" >"$W/runs"
     a=$(sed -n "${n}p" "$W/plan")
     echo "${a:-ok}" >answer
+    # A plan line of `limit`: the start ends with the API's error, as at the subscription's usage limit.
+    if [ "$a" = limit ]; then
+      printf '{"type":"result","is_error":true,"api_error_status":429,"api_error_type":"rate_limit_error",'
+      printf '"result":"You have hit your limit","total_cost_usd":0,"duration_ms":600}\n'
+      exit 1
+    fi
     ;;
   *versions.txt*)
     if [ -f "$W/bump" ]; then sed 's/ 2026-01-01 / 2026-12-12 /' versions.txt >v.tmp && mv v.tmp versions.txt; fi
@@ -509,6 +516,65 @@ passed_run_is_not_kept() {
   fails grep -q '不合格の回の作業フォルダー' "$w/report"
 }
 
+# A start that ended with the API's error (the usage limit, an overloaded service) measured nothing: its set of
+# runs is not kept and no pass or fail is recorded, so a later run measures it again.
+api_error_not_scored() {
+  w=$(world)
+  first=$(ref "$w" refs/heads/stable)
+  c=$(advance_main "$w")
+  # The base's second set: its second start hits the limit.
+  printf '%s\n' ok ok ok ok ok ok ok limit ok >"$w/plan"
+  if in_world "$w" sh "$EVAL" compare "$c" "$first" >"$w/report" 2>"$w/err"; then return 1; fi
+  cat "$w/report" "$w/err"
+  grep -q '429' "$w/err"
+  fails test -e "$w/clone/.harness/evals/$c.result"
+  fails test -e "$w/clone/.harness/evals/runs/$first.default.2"
+  fails in_world "$w" sh "$EVAL" passed "$c"
+  # The start that measured nothing is not graded, so it is not kept as a failed run.
+  fails test -e "$w/clone/.harness/evals/failed/$first.default.2/answer-2"
+  # It is still a start: the cost log has its line.
+  tab=$(printf '\t')
+  test "$(grep -c "${tab}$first\.default\.2${tab}" "$w/clone/.harness/evals/costs.tsv")" = 2
+  # Asked again, only the set that was not kept runs.
+  : >"$w/plan"
+  echo 0 >"$w/runs"
+  in_world "$w" sh "$EVAL" compare "$c" "$first" >"$w/report"
+  test "$(cat "$w/runs")" = 3
+  in_world "$w" sh "$EVAL" passed "$c"
+}
+
+api_error_stops_loop() {
+  w=$(world)
+  seen "$w" 2.0.0 model-a
+  first=$(ref "$w" refs/heads/stable)
+  advance_main "$w" >/dev/null
+  # The base's second set hits the limit.
+  printf '%s\n' ok ok ok ok ok ok ok limit >"$w/plan"
+  if in_world "$w" sh "$LOOP" run 2>"$w/err"; then return 1; fi
+  cat "$w/err"
+  test "$(ref "$w" refs/heads/stable)" = "$first"
+  grep -q 'stable stays' "$w/err"
+  grep -q '429' "$w/err"
+  fails grep -q 'did not pass' "$w/err"
+  fails test -e "$w/log/gh"
+}
+
+api_error_opens_no_pr() {
+  w=$(world)
+  stale_entry "$w"
+  seen "$w" 2.0.0 model-a
+  touch "$w/bump"
+  # The eval of the version change: its first start hits the limit.
+  echo limit >"$w/plan"
+  if in_world "$w" sh "$LOOP" run 2>"$w/err"; then return 1; fi
+  cat "$w/err"
+  grep -q '429' "$w/err"
+  fails grep -q '^pr create ' "$w/log/gh"
+  test -z "$(git -C "$w/origin.git" for-each-ref 'refs/heads/loop/*')"
+  # Not marked as reported, so the next run tries again.
+  fails test -e "$w/clone/.harness/loop/versions-reported"
+}
+
 it "INV-12：ループの起動コマンドは、\`loop/\` で始まるブランチと \`stable\` の参照のほかへのpushを拒否する" push_only_loop_and_stable
 it "INV-12：ループの起動コマンドが開くPRは、draftであり、本文に評価の結果を含む" pr_is_draft_with_results
 it "INV-12：変更の無い結果は、PRではなくissueで出る" no_change_is_issue
@@ -532,4 +598,7 @@ it "評価の報告は、使った実行の費用と時間の合計を1行で出
 it "費用を読めない起動は、記録に「-」で残り、評価は続く" cost_unreadable_is_logged
 it "評価は、不合格の回の作業フォルダーと、エージェントの出力と、採点の出力を残す" failed_run_is_kept
 it "評価は、合格した回の作業フォルダーを残さない" passed_run_is_not_kept
+it "エージェントの起動がAPIの誤りで終わったとき、評価はその実行の組と合否を記録しない" api_error_not_scored
+it "評価がAPIの誤りで測れなかったとき、ループは \`stable\` を進めず、理由を出力して失敗で終わる" api_error_stops_loop
+it "版の更新のループの評価がAPIの誤りで測れなかったとき、PRを開かず、次の実行でやり直す" api_error_opens_no_pr
 finish
