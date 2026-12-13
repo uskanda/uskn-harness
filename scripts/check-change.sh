@@ -25,6 +25,7 @@ run_pat=$(conf run_tests "$tests_pat")
 docs_pat=$(conf docs '*.md docs/*')
 guarded_pat="$HARNESS_CONF $(conf guarded '')"
 test_command=$(conf test_command sh)
+test_path=$(conf test_path '')
 
 base=$(base_commit)
 if [ -z "$base" ]; then
@@ -176,12 +177,26 @@ while IFS= read -r path; do
   cp "$work/after/$path" "$work/before/$path"
 done <"$work/tests"
 
+# Tools a version manager keeps under the person's home are not found with an empty HOME. `test_path` is a command
+# that prints the folders holding them, one per line; it runs once here, in the repository, with the person's HOME.
+tools_path=
+if [ -n "$test_path" ]; then
+  if ! (cd "$root" && sh -c "$test_path") >"$work/path" 2>"$work/path.err"; then
+    echo "$NAME: test_path failed: $test_path"
+    sed 's/^/  | /' "$work/path.err"
+    exit 2
+  fi
+  while IFS= read -r dir; do
+    [ -n "$dir" ] && tools_path="$tools_path$dir:"
+  done <"$work/path"
+fi
+
 # Tests run as scripts/run-tests.sh runs them: with an empty user layer (INV-10), and with a temporary folder of
 # their own, removed with what they left there.
 run_in() {
   rm -rf "${work:?}/home" "${work:?}/tmp"
   mkdir "$work/home" "$work/tmp"
-  (cd "$1" && unset XDG_CONFIG_HOME CLAUDE_CONFIG_DIR && HOME="$work/home" TMPDIR="$work/tmp" sh -c "$test_command \"\$1\"" test "$2") >"$work/run.log" 2>&1
+  (cd "$1" && unset XDG_CONFIG_HOME CLAUDE_CONFIG_DIR && HOME="$work/home" TMPDIR="$work/tmp" PATH="$tools_path$PATH" sh -c "$test_command \"\$1\"" test "$2") >"$work/run.log" 2>&1
 }
 mentions_added_code() {
   while IFS= read -r code; do

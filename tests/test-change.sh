@@ -324,6 +324,40 @@ runs_tests_with_empty_home() {
   test "$(cat "$mark")" = "$(printf 'xdg=\nxdg=')"
 }
 
+# A tool a version manager keeps under the person's home is not found with an empty HOME. `test_path` names where
+# it is: the command runs once with the person's HOME, and the folders it prints go to the front of PATH.
+tool_repo() {
+  d=$(scratch)/r
+  h=$(scratch)/home
+  mkdir -p "$h/tools/bin"
+  printf '%s\n' '#!/bin/sh' 'echo 2' >"$h/tools/bin/uskn-two"
+  chmod +x "$h/tools/bin/uskn-two"
+  conf_repo "$d"
+  [ -z "${1:-}" ] || printf '%s\n' "test_path = $1" >>"$d/harness.conf"
+  printf '%s\n' 'test -z "$(ls -A "$HOME")"' 'test "$(sh src/calc.sh)" = "$(uskn-two)"' >"$d/tests/test-calc.sh"
+  commit "$d" "ホームの下の道具を使うテストを書く（赤）" "Test-Exempt: config: 設定の追加"
+  calc "$d" 2
+  commit "$d" "実装する"
+}
+
+test_path_finds_tools() {
+  tool_repo 'echo "$HOME/tools/bin"'
+  HOME="$h" run_check "$d"
+  no_findings "$d"
+  # Without the setting, the tool is not found.
+  tool_repo
+  HOME="$h" run_check "$d"
+  has "$d" "finding fails-after: tests/test-calc.sh"
+}
+
+test_path_failure_stops_the_check() {
+  tool_repo 'exit 3'
+  HOME="$h" run_check "$d"
+  test "$(cat "$d.status")" = 1
+  has "$d" "check-change: test_path failed"
+  if grep -q '^finding' "$d.out"; then return 1; fi
+}
+
 # What a test leaves in its temporary folder goes away with the check.
 leaves_no_temp_files() {
   d=$(scratch)/r
@@ -391,6 +425,8 @@ it "日本語や空白を含むパスのファイルを、確認は正しく分�
 it "enforce で、統合先のブランチを取得していないcloneでは、確認と Invariant-Change: の行の検査は失敗する" no_base_fails_in_enforce
 it "統合先のブランチと比べなかったとき、確認と Invariant-Change: の行の検査は、そのことを1行出す" no_base_is_reported
 it "確認は、テストを空の HOME で実行する" runs_tests_with_empty_home
+it "test_path のコマンドは人の HOME で1回実行され、出力したフォルダーが、空の HOME で動くテストの PATH の先頭に入る" test_path_finds_tools
+it "test_path のコマンドが失敗したとき、確認はテストを実行せずに失敗する" test_path_failure_stops_the_check
 it "確認は、テストが作った一時ファイルを残さない" leaves_no_temp_files
 it "後の木で失敗したテストの出力の末尾が、指摘に添えられる" failing_output_is_shown
 it "このリポジトリの確認の仕組みのファイルの一覧が、テストの共通部品、テストの実行、CIの定義を含む" guarded_covers_test_machinery
