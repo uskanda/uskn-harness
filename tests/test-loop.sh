@@ -575,6 +575,20 @@ api_error_opens_no_pr() {
   fails test -e "$w/clone/.harness/loop/versions-reported"
 }
 
+# The owner keeps a part whose task is not written: the report's line of missing tasks leaves its sensor out.
+missing_task_of_kept_part_not_listed() {
+  w=$(world)
+  first=$(ref "$w" refs/heads/stable)
+  printf '%s\n' '| `plugin/skills/gamma` | 仮説 | `eval: unwritten` | 条件 |  |' \
+    '| `plugin/skills/delta` | 仮説 | `eval: not-planned` | 条件 | 残す |' >>"$w/clone/docs/parts.md"
+  git -C "$w/clone" commit -q -am "台帳に2行"
+  c=$(git -C "$w/clone" rev-parse HEAD)
+  in_world "$w" sh "$EVAL" compare "$c" "$first" >"$w/report"
+  cat "$w/report"
+  grep '課題のリポジトリに無いもの' "$w/report" | grep -q 'unwritten'
+  fails grep -q 'not-planned' "$w/report"
+}
+
 it "INV-12：ループの起動コマンドは、\`loop/\` で始まるブランチと \`stable\` の参照のほかへのpushを拒否する" push_only_loop_and_stable
 it "INV-12：ループの起動コマンドが開くPRは、draftであり、本文に評価の結果を含む" pr_is_draft_with_results
 it "INV-12：変更の無い結果は、PRではなくissueで出る" no_change_is_issue
@@ -601,4 +615,5 @@ it "評価は、合格した回の作業フォルダーを残さない" passed_r
 it "エージェントの起動がAPIの誤りで終わったとき、評価はその実行の組と合否を記録しない" api_error_not_scored
 it "評価がAPIの誤りで測れなかったとき、ループは \`stable\` を進めず、理由を出力して失敗で終わる" api_error_stops_loop
 it "版の更新のループの評価がAPIの誤りで測れなかったとき、PRを開かず、次の実行でやり直す" api_error_opens_no_pr
+it "評価の報告の、課題のリポジトリに無い課題の一覧は、所有者の指定がある部品のセンサーを数えない" missing_task_of_kept_part_not_listed
 finish
