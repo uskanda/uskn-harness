@@ -1,6 +1,6 @@
 #!/bin/sh
 # Check one decision table (README「決定の表」): a line starting with 判定： comes before the table, every row's tier is
-# 不変条件, 振る舞い, or 経緯, a behavior row names a test, and an invariant row names INV-xx.
+# 不変条件, 振る舞い, or 経緯, a behavior row names one test, and an invariant row names INV-xx and nothing else.
 # With `done`, the references must also exist: the test in the repository's tests, the number in AGENTS.md.
 # Usage: check-decisions.sh FILE [open|done] [repo-dir]
 set -eu
@@ -40,6 +40,8 @@ rows=$(LC_ALL=C awk '
     if (t == "経緯") next
     if (t == "振る舞い") {
       if (r == "") { printf "check-decisions: line %d: a 振る舞い row needs a test name\n", NR > "/dev/stderr"; bad = 1 }
+      # Two quoted names with a comma between them: the done check would look for one test of that whole text.
+      else if (r ~ /`[ \t]*(,|、)[ \t]*`/) { printf "check-decisions: line %d: a 振る舞い row needs one test name, not \"%s\"; use a row per test\n", NR, r > "/dev/stderr"; bad = 1 }
       else printf "behavior\t%s\n", r
     } else if (t == "不変条件") {
       if (r !~ /^INV-[0-9]+$/) { printf "check-decisions: line %d: a 不変条件 row needs INV-xx, not \"%s\"\n", NR, r > "/dev/stderr"; bad = 1 }
