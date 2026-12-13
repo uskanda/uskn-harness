@@ -187,9 +187,13 @@ score() {
 }
 
 # missing_tasks COMMIT: print the eval tasks the commit's ledger names that the tasks checkout does not have.
+# A row with the owner's mark is left out: the owner keeps that part, measured or not.
 missing_tasks() {
   git -C "$root" show "$1:docs/parts.md" 2>/dev/null |
-    grep -o 'eval: [a-z0-9-]*' | sed 's/^eval: //' | sort -u |
+    LC_ALL=C awk -F '|' '
+      function trim(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
+      /^\|/ && NF == 7 && trim($6) == "" { print $4 }
+    ' | grep -o 'eval: [a-z0-9-]*' | sed 's/^eval: //' | sort -u |
     while read -r name; do
       [ -f "$USKN_EVAL_TASKS/tasks/$name/prompt.md" ] || echo "$name"
     done

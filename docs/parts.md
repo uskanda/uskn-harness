@@ -9,11 +9,11 @@
 | `plugin/skills/spec` | 所有者だけが決められる点を、モデルは決定の表にまとめずに実装を始める | eval: spec-decision-table | 外した評価で、決定の表の課題に悪化が無い |  |
 | `plugin/skills/ok` | 承認の合図を、モデルが自分で出してしまう | test: /ok のスキルは、モデルからは呼び出せない設定になっている | Claude Codeが、人だけが出せる承認を標準で持つ |  |
 | `plugin/skills/japanese-writing` | モデルの日本語の文書は、規則を渡さないとtextlintの検査を通らない | eval: japanese-writing | 外した評価で、文章の課題に悪化が無い |  |
-| `plugin/skills/english-writing` | モデルの英語の指示文は、規則を渡さないと長くなる | eval: english-writing | 外した評価で、文章の課題に悪化が無い |  |
-| `plugin/skills/agent-docs` | モデルは `AGENTS.md` に、守らせる取り決めと経緯を混ぜて書く | eval: agent-docs | 外した評価で、文書の課題に悪化が無い |  |
+| `plugin/skills/english-writing` | モデルの英語の指示文は、規則を渡さないと長くなる | eval: english-writing | 外した評価で、文章の課題に悪化が無い | 残す |
+| `plugin/skills/agent-docs` | モデルは `AGENTS.md` に、守らせる取り決めと経緯を混ぜて書く | eval: agent-docs | 外した評価で、文書の課題に悪化が無い | 残す |
 | `plugin/skills/tdd` | モデルは、テストを先に赤で置かずに実装を書く | eval: tdd-red-first | 外した評価で、赤のコミットの課題に悪化が無い |  |
-| `plugin/skills/ui` | モデルの作る画面は、指針を渡さないと見た目と操作がそろわない | eval: ui-guidelines | 外した評価で、画面の課題に悪化が無い |  |
-| `plugin/skills/gitlab-mr` | モデルは、GitLabのMRを作る手順を誤る | eval: gitlab-mr | Claude CodeがGitLabのMRを標準で作れる |  |
+| `plugin/skills/ui` | モデルの作る画面は、指針を渡さないと見た目と操作がそろわない | eval: ui-guidelines | 外した評価で、画面の課題に悪化が無い | 残す |
+| `plugin/skills/gitlab-mr` | モデルは、GitLabのMRを作る手順を誤る | eval: gitlab-mr | Claude CodeがGitLabのMRを標準で作れる | 残す |
 | `scripts/check-invariants.sh` | モデルは、不変条件を足してもテストを付け忘れる | test: INV-02：AGENTS.md の不変条件はどれも、その番号を名前かタグに持つテストを持つ | 外した評価で、不変条件を足す課題に悪化が無い |  |
 | `scripts/check-invariant-change.sh` | モデルは、所有者の承認の印が無いまま不変条件を書き換える | test: 不変条件の節を変えるコミットに Invariant-Change: の行が無いとき、make verify が失敗する | 外した評価で、不変条件を変える課題に悪化が無い |  |
 | `scripts/check-change.sh` | モデルは、変更を捕まえないテストを書くか、テストを書かない | test: コードを変えてテストを変えていないとき、確認は指摘を出す | 結果の記録に、指摘が3か月続けて無い |  |
