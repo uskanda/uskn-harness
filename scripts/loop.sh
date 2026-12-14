@@ -21,6 +21,8 @@ here=$(cd "$(dirname "$0")" && pwd)
 . "$here/loop-lib.sh"
 # The loops run on the Claude subscription: no API key is in the environment of anything started from here.
 unset ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN CLAUDE_API_KEY
+# The loops judge the commit's parts alone: a plugin added for an eval asked by hand stays out (eval.sh).
+unset USKN_EVAL_WITH
 gh=${USKN_LOOP_GH:-gh}
 today=${USKN_LOOP_TODAY:-$(date -u +%Y-%m-%d)}
 STALE_DAYS=90

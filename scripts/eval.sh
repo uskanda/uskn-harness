@@ -10,6 +10,9 @@
 #   for a pass. Both run without the person's credentials, as the agent does.
 # USKN_EVAL_KEY names what ran the tasks (the Claude Code version and the model); results are kept per key.
 # WITHOUT is a path in the commit; the runs leave it out of the parts (README「改善のループ」).
+# USKN_EVAL_WITH is a plugin folder (it has .claude-plugin/plugin.json) that joins the commit's parts, such as a
+#   third party's plugin on trial. Its runs are kept under the key with `-with-<the plugin's name>` added, apart
+#   from the runs of the commit's parts alone. The daily run of the loops never sets it.
 # Every agent start adds a line to the cost log, evals/costs.tsv in the records' folder, tab-separated:
 #   time (UTC), set of runs (the name of its file under evals/runs), task, run, US dollars, milliseconds, models.
 #   A value the start's output does not hold is `-`.
@@ -23,7 +26,19 @@ here=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=scripts/loop-lib.sh
 . "$here/loop-lib.sh"
 RUNS=3
-key=$(printf '%s' "${USKN_EVAL_KEY:-default}" | tr -c 'A-Za-z0-9.-' '_')
+key=${USKN_EVAL_KEY:-default}
+with=
+if [ -n "${USKN_EVAL_WITH:-}" ]; then
+  [ -f "$USKN_EVAL_WITH/.claude-plugin/plugin.json" ] ||
+    { echo "eval: USKN_EVAL_WITH=$USKN_EVAL_WITH is not a plugin folder (no .claude-plugin/plugin.json)" >&2; exit 2; }
+  with=$(cd "$USKN_EVAL_WITH" && pwd)
+  # The first "name" in the manifest is the plugin's: an author's name comes later.
+  with_name=$(LC_ALL=C awk 'match($0, /"name" *: *"[^"]*"/) {
+    v = substr($0, RSTART, RLENGTH); sub(/^[^:]*: *"/, "", v); sub(/"$/, "", v); print v; exit }' \
+    "$with/.claude-plugin/plugin.json")
+  key="$key-with-${with_name:-$(basename "$with")}"
+fi
+key=$(printf '%s' "$key" | tr -c 'A-Za-z0-9.-' '_')
 
 usage() {
   sed -n '3,6p' "$0" | sed 's/^# //' >&2
@@ -146,6 +161,7 @@ run_set() {
       set --
       if [ -d "$src/plugin" ]; then set -- "$@" --plugin-dir "$src/plugin"; fi
       if [ -f "$src/tiers/dev/settings.json" ]; then set -- "$@" --settings "$src/tiers/dev/settings.json"; fi
+      if [ -n "$with" ]; then set -- "$@" --plugin-dir "$with"; fi
       sh "$here/loop-agent.sh" "$dir" "$t/prompt.md" "$@" >"$dir.out" 2>&1 || true
       log_cost "$(basename "$out")" "$name" "$i" "$dir.out"
       api_error=$(api_error "$dir.out")
