@@ -589,6 +589,35 @@ missing_task_of_kept_part_not_listed() {
   fails grep -q 'not-planned' "$w/report"
 }
 
+# An extra plugin, such as a third party's on trial, joins the commit's parts for an eval asked by hand. Its runs
+# are kept under their own key, so they never stand in for the runs of the commit's parts alone.
+eval_with_extra_plugin() {
+  w=$(world)
+  c=$(git -C "$w/clone" rev-parse HEAD)
+  mkdir -p "$w/extra/.claude-plugin"
+  echo '{"name": "trial"}' >"$w/extra/.claude-plugin/plugin.json"
+  USKN_EVAL_WITH="$w/extra" in_world "$w" sh "$EVAL" score "$c" 1 >"$w/with"
+  cat "$w/log/args"
+  test "$(grep -c -- "--plugin-dir $w/extra" "$w/log/args")" = 3
+  grep -- "--plugin-dir $w/extra" "$w/log/args" | grep -q -- '--plugin-dir [^ ]*/src/plugin'
+  test -f "$w/clone/.harness/evals/runs/$c.default-with-trial.1"
+  test ! -e "$w/clone/.harness/evals/runs/$c.default.1"
+  # The plain runs are their own, and start no agent with the extra plugin.
+  in_world "$w" sh "$EVAL" score "$c" 1 >/dev/null
+  test "$(cat "$w/runs")" = 6
+  test "$(grep -c -- "--plugin-dir $w/extra" "$w/log/args")" = 3
+  # A folder that is not a plugin is refused before any agent starts.
+  USKN_EVAL_WITH="$w/nothing" fails in_world "$w" sh "$EVAL" score "$c" 2
+  test "$(cat "$w/runs")" = 6
+  # The daily run judges the commit's parts alone, whatever the environment it was started from carries.
+  w2=$(world)
+  seen "$w2" 1.0.0 model-old
+  USKN_EVAL_WITH="$w/extra" in_world "$w2" sh "$LOOP" run
+  test -s "$w2/log/args"
+  fails grep -q -- "$w/extra" "$w2/log/args"
+  fails grep -q '^USKN_EVAL_WITH=' "$w2/log/env"
+}
+
 it "INV-12：ループの起動コマンドは、\`loop/\` で始まるブランチと \`stable\` の参照のほかへのpushを拒否する" push_only_loop_and_stable
 it "INV-12：ループの起動コマンドが開くPRは、draftであり、本文に評価の結果を含む" pr_is_draft_with_results
 it "INV-12：変更の無い結果は、PRではなくissueで出る" no_change_is_issue
@@ -616,4 +645,5 @@ it "エージェントの起動がAPIの誤りで終わったとき、評価は�
 it "評価がAPIの誤りで測れなかったとき、ループは \`stable\` を進めず、理由を出力して失敗で終わる" api_error_stops_loop
 it "版の更新のループの評価がAPIの誤りで測れなかったとき、PRを開かず、次の実行でやり直す" api_error_opens_no_pr
 it "評価の報告の、課題のリポジトリに無い課題の一覧は、所有者の指定がある部品のセンサーを数えない" missing_task_of_kept_part_not_listed
+it "手で頼む評価は、指定したプラグインを評価するコミットの部品に足して別の記録に残し、1日1回の実行はその指定を使わない" eval_with_extra_plugin
 finish
