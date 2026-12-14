@@ -596,7 +596,8 @@ eval_with_extra_plugin() {
   c=$(git -C "$w/clone" rev-parse HEAD)
   mkdir -p "$w/extra/.claude-plugin"
   echo '{"name": "trial"}' >"$w/extra/.claude-plugin/plugin.json"
-  USKN_EVAL_WITH="$w/extra" in_world "$w" sh "$EVAL" score "$c" 1 >"$w/with"
+  # In subshells: a shell in POSIX mode keeps an assignment made before a function after the call.
+  (USKN_EVAL_WITH="$w/extra" in_world "$w" sh "$EVAL" score "$c" 1 >"$w/with")
   cat "$w/log/args"
   test "$(grep -c -- "--plugin-dir $w/extra" "$w/log/args")" = 3
   grep -- "--plugin-dir $w/extra" "$w/log/args" | grep -q -- '--plugin-dir [^ ]*/src/plugin'
@@ -607,12 +608,12 @@ eval_with_extra_plugin() {
   test "$(cat "$w/runs")" = 6
   test "$(grep -c -- "--plugin-dir $w/extra" "$w/log/args")" = 3
   # A folder that is not a plugin is refused before any agent starts.
-  USKN_EVAL_WITH="$w/nothing" fails in_world "$w" sh "$EVAL" score "$c" 2
+  (USKN_EVAL_WITH="$w/nothing" fails in_world "$w" sh "$EVAL" score "$c" 2)
   test "$(cat "$w/runs")" = 6
   # The daily run judges the commit's parts alone, whatever the environment it was started from carries.
   w2=$(world)
   seen "$w2" 1.0.0 model-old
-  USKN_EVAL_WITH="$w/extra" in_world "$w2" sh "$LOOP" run
+  (USKN_EVAL_WITH="$w/extra" in_world "$w2" sh "$LOOP" run)
   test -s "$w2/log/args"
   fails grep -q -- "$w/extra" "$w2/log/args"
   fails grep -q '^USKN_EVAL_WITH=' "$w2/log/env"
