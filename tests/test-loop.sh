@@ -596,17 +596,19 @@ eval_with_extra_plugin() {
   c=$(git -C "$w/clone" rev-parse HEAD)
   mkdir -p "$w/extra/.claude-plugin"
   echo '{"name": "trial"}' >"$w/extra/.claude-plugin/plugin.json"
+  # The eval names the folder as pwd prints it: a TMPDIR ending in a slash makes `//` in $w, as on macOS.
+  extra=$(cd "$w/extra" && pwd)
   # In subshells: a shell in POSIX mode keeps an assignment made before a function after the call.
   (USKN_EVAL_WITH="$w/extra" in_world "$w" sh "$EVAL" score "$c" 1 >"$w/with")
   cat "$w/log/args"
-  test "$(grep -c -- "--plugin-dir $w/extra" "$w/log/args")" = 3
-  grep -- "--plugin-dir $w/extra" "$w/log/args" | grep -q -- '--plugin-dir [^ ]*/src/plugin'
+  test "$(grep -c -- "--plugin-dir $extra" "$w/log/args")" = 3
+  grep -- "--plugin-dir $extra" "$w/log/args" | grep -q -- '--plugin-dir [^ ]*/src/plugin'
   test -f "$w/clone/.harness/evals/runs/$c.default-with-trial.1"
   test ! -e "$w/clone/.harness/evals/runs/$c.default.1"
   # The plain runs are their own, and start no agent with the extra plugin.
   in_world "$w" sh "$EVAL" score "$c" 1 >/dev/null
   test "$(cat "$w/runs")" = 6
-  test "$(grep -c -- "--plugin-dir $w/extra" "$w/log/args")" = 3
+  test "$(grep -c -- "--plugin-dir $extra" "$w/log/args")" = 3
   # A folder that is not a plugin is refused before any agent starts.
   (USKN_EVAL_WITH="$w/nothing" fails in_world "$w" sh "$EVAL" score "$c" 2)
   test "$(cat "$w/runs")" = 6
@@ -615,7 +617,7 @@ eval_with_extra_plugin() {
   seen "$w2" 1.0.0 model-old
   (USKN_EVAL_WITH="$w/extra" in_world "$w2" sh "$LOOP" run)
   test -s "$w2/log/args"
-  fails grep -q -- "$w/extra" "$w2/log/args"
+  fails grep -q -- "$extra" "$w2/log/args"
   fails grep -q '^USKN_EVAL_WITH=' "$w2/log/env"
 }
 
