@@ -621,6 +621,44 @@ eval_with_extra_plugin() {
   fails grep -q '^USKN_EVAL_WITH=' "$w2/log/env"
 }
 
+# The skill folders of the plugins and the tools the user layer installed, such as textlint, are folders the agent
+# reads in a person's session. The block on reads outside the working folder hides them in the eval's working
+# folder, so the eval adds them as working folders (docs/assumptions.md).
+eval_adds_plugin_and_tools() {
+  w=$(world)
+  c=$(git -C "$w/clone" rev-parse HEAD)
+  mkdir -p "$w/home/.claude/uskn-harness/tools/bin"
+  tools=$(cd "$w/home/.claude/uskn-harness/tools" && pwd)
+  (HOME="$w/home" in_world "$w" sh "$EVAL" score "$c" 1 >/dev/null)
+  cat "$w/log/args"
+  test "$(grep -c -- '--add-dir [^ ]*/src/plugin' "$w/log/args")" = 3
+  test "$(grep -c -- "--add-dir $tools" "$w/log/args")" = 3
+  # Without the tools in the user layer, only the plugin is added.
+  w=$(world)
+  c=$(git -C "$w/clone" rev-parse HEAD)
+  mkdir -p "$w/home"
+  (HOME="$w/home" in_world "$w" sh "$EVAL" score "$c" 1 >/dev/null)
+  test "$(grep -c -- '--add-dir [^ ]*/src/plugin' "$w/log/args")" = 3
+  fails grep -q -- '--add-dir [^ ]*/tools' "$w/log/args"
+}
+
+# INV-08: a folder added for reading stays closed to writes. `--add-dir` makes it a working folder, so the agent's
+# settings deny edits under it; the sandbox takes the same rule as a denied write.
+agent_added_dirs_read_only() {
+  w=$(world)
+  mkdir "$w/work" "$w/ro"
+  ro=$(cd "$w/ro" && pwd)
+  echo 'hello' >"$w/prompt"
+  in_world "$w" sh "$AGENT" "$w/work" "$w/prompt" --add-dir "$w/ro"
+  grep -q -- "--add-dir $w/ro" "$w/log/args"
+  json_paths "$w/work/.claude/settings.local.json" >"$w/paths"
+  cat "$w/paths"
+  grep -qxF "permissions.deny[]=Edit(/$ro/**)" "$w/paths"
+  # The rules the settings already carry stay.
+  grep -qxF 'permissions.deny[]=Bash(*git push*)' "$w/paths"
+  grep -qx 'permissions.blockReadsOutsideWorkingDirectories=true' "$w/paths"
+}
+
 it "INV-12：ループの起動コマンドは、\`loop/\` で始まるブランチと \`stable\` の参照のほかへのpushを拒否する" push_only_loop_and_stable
 it "INV-12：ループの起動コマンドが開くPRは、draftであり、本文に評価の結果を含む" pr_is_draft_with_results
 it "INV-12：変更の無い結果は、PRではなくissueで出る" no_change_is_issue
@@ -649,4 +687,6 @@ it "評価がAPIの誤りで測れなかったとき、ループは \`stable\` �
 it "版の更新のループの評価がAPIの誤りで測れなかったとき、PRを開かず、次の実行でやり直す" api_error_opens_no_pr
 it "評価の報告の、課題のリポジトリに無い課題の一覧は、所有者の指定がある部品のセンサーを数えない" missing_task_of_kept_part_not_listed
 it "手で頼む評価は、指定したプラグインを評価するコミットの部品に足して別の記録に残し、1日1回の実行はその指定を使わない" eval_with_extra_plugin
+it "評価は、エージェントに、プラグインのフォルダーと、ユーザー層が入れた道具のフォルダーを作業フォルダーとして足す" eval_adds_plugin_and_tools
+it "INV-08：ループのエージェントに足したフォルダーは、設定が編集を拒否する" agent_added_dirs_read_only
 finish
