@@ -20,8 +20,23 @@ shift 2
 # GIT_CONFIG_GLOBAL, GIT_CONFIG_SYSTEM, or GH_CONFIG_DIR), so git still reads the person's global configuration.
 # The wall is the sandbox: a credential helper cannot read its files in the home folder, and the deny rules stop
 # a push and the GitHub CLI's writes.
+# A folder added with --add-dir, such as the plugin an eval measures, is for reading (INV-08): the settings deny
+# edits under it, and the sandbox takes the rule as a denied write.
+deny=
+_prev=
+for _a in "$@"; do
+  if [ "$_prev" = --add-dir ]; then
+    _d=$(cd "$_a" && pwd | sed 's/[\\"]/\\&/g')
+    deny="$deny      \"Edit(/$_d/**)\",
+"
+  fi
+  _prev=$_a
+done
 mkdir -p "$dir/.claude"
-cp "$here/loop-agent-settings.json" "$dir/.claude/settings.local.json"
+USKN_DENY=$deny awk '
+  { print }
+  /"deny": *\[ *$/ { printf "%s", ENVIRON["USKN_DENY"] }
+' "$here/loop-agent-settings.json" >"$dir/.claude/settings.local.json"
 
 cd "$dir"
 # CLAUDE_CODE_SUBPROCESS_ENV_SCRUB covers the variables Claude Code itself adds. Under it, Claude Code forces the

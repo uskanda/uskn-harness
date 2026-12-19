@@ -137,8 +137,9 @@ run_set() {
   tasks=${USKN_EVAL_TASKS:?eval: USKN_EVAL_TASKS must name a checkout of the eval tasks}
   out=$3
   work=$(mktemp -d "${TMPDIR:-/tmp}/uskn-eval.XXXXXX")
-  src=$work/src
-  mkdir "$src"
+  mkdir "$work/src"
+  # The name as pwd prints it: --add-dir and the deny rule of loop-agent.sh name the same folder.
+  src=$(cd "$work/src" && pwd)
   git -C "$root" archive "$1" | tar -xf - -C "$src"
   if [ -n "$2" ]; then
     [ -e "$src/$2" ] || { echo "eval: $2 is not a path in $1" >&2; rm -rf "$work"; exit 3; }
@@ -158,10 +159,16 @@ run_set() {
       if [ -d "$t/repo" ]; then cp -R "$t/repo/." "$dir"; fi
       if [ -f "$t/setup.sh" ]; then scrubbed sh "$t/setup.sh" "$dir" "$src" >/dev/null 2>&1 || true; fi
       # The agent works with the commit's parts: its plugin, and its dev settings in the user layer's place.
+      # The block on reads outside the working folder hides what a person's session reads: the plugins' files,
+      # such as a skill's textlintrc.json, and the tools the user layer installed, such as textlint. They are
+      # added as working folders, and loop-agent.sh keeps them closed to writes.
       set --
-      if [ -d "$src/plugin" ]; then set -- "$@" --plugin-dir "$src/plugin"; fi
+      if [ -d "$src/plugin" ]; then set -- "$@" --plugin-dir "$src/plugin" --add-dir "$src/plugin"; fi
       if [ -f "$src/tiers/dev/settings.json" ]; then set -- "$@" --settings "$src/tiers/dev/settings.json"; fi
-      if [ -n "$with" ]; then set -- "$@" --plugin-dir "$with"; fi
+      if [ -n "$with" ]; then set -- "$@" --plugin-dir "$with" --add-dir "$with"; fi
+      if [ -d "${HOME:-}/.claude/uskn-harness/tools" ]; then
+        set -- "$@" --add-dir "$(cd "$HOME/.claude/uskn-harness/tools" && pwd)"
+      fi
       sh "$here/loop-agent.sh" "$dir" "$t/prompt.md" "$@" >"$dir.out" 2>&1 || true
       log_cost "$(basename "$out")" "$name" "$i" "$dir.out"
       api_error=$(api_error "$dir.out")
