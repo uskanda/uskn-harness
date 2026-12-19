@@ -32,6 +32,9 @@ for _a in "$@"; do
   fi
   _prev=$_a
 done
+# USKN_LOOP_MODEL names the agent's model, as when the default model's usage limit is reached; without it,
+# Claude Code's default stands.
+if [ -n "${USKN_LOOP_MODEL:-}" ]; then set -- --model "$USKN_LOOP_MODEL" "$@"; fi
 mkdir -p "$dir/.claude"
 USKN_DENY=$deny awk '
   { print }

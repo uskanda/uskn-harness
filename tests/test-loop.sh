@@ -659,6 +659,20 @@ agent_added_dirs_read_only() {
   grep -qx 'permissions.blockReadsOutsideWorkingDirectories=true' "$w/paths"
 }
 
+# The person can name the agent's model, as when one model's usage limit is reached. Without it, Claude Code's
+# default stands.
+agent_model_named() {
+  w=$(world)
+  mkdir "$w/work"
+  echo 'hello' >"$w/prompt"
+  (USKN_LOOP_MODEL=opus in_world "$w" sh "$AGENT" "$w/work" "$w/prompt")
+  grep -q -- '--model opus' "$w/log/args"
+  : >"$w/log/args"
+  in_world "$w" sh "$AGENT" "$w/work" "$w/prompt"
+  test -s "$w/log/args"
+  fails grep -q -- '--model' "$w/log/args"
+}
+
 it "INV-12：ループの起動コマンドは、\`loop/\` で始まるブランチと \`stable\` の参照のほかへのpushを拒否する" push_only_loop_and_stable
 it "INV-12：ループの起動コマンドが開くPRは、draftであり、本文に評価の結果を含む" pr_is_draft_with_results
 it "INV-12：変更の無い結果は、PRではなくissueで出る" no_change_is_issue
@@ -689,4 +703,5 @@ it "評価の報告の、課題のリポジトリに無い課題の一覧は、�
 it "手で頼む評価は、指定したプラグインを評価するコミットの部品に足して別の記録に残し、1日1回の実行はその指定を使わない" eval_with_extra_plugin
 it "評価は、エージェントに、プラグインのフォルダーと、ユーザー層が入れた道具のフォルダーを作業フォルダーとして足す" eval_adds_plugin_and_tools
 it "INV-08：ループのエージェントに足したフォルダーは、設定が編集を拒否する" agent_added_dirs_read_only
+it "ループのエージェントの起動は、USKN_LOOP_MODEL があるときだけ、そのモデルを指定する" agent_model_named
 finish

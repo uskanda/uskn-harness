@@ -9,6 +9,7 @@
 #   `sh setup.sh DIR SRC` prepares the working folder DIR from SRC, the commit's files; `sh grade.sh DIR` exits 0
 #   for a pass. Both run without the person's credentials, as the agent does.
 # USKN_EVAL_KEY names what ran the tasks (the Claude Code version and the model); results are kept per key.
+# USKN_LOOP_MODEL names the agent's model (scripts/loop-agent.sh); name it in USKN_EVAL_KEY too.
 # WITHOUT is a path in the commit; the runs leave it out of the parts (README「改善のループ」).
 # USKN_EVAL_WITH is a plugin folder (it has .claude-plugin/plugin.json) that joins the commit's parts, such as a
 #   third party's plugin on trial. Its runs are kept under the key with `-with-<the plugin's name>` added, apart
