@@ -10,7 +10,14 @@
 PLUGIN="$ROOT/plugin"
 MANIFEST="$PLUGIN/.claude-plugin/plugin.json"
 MARKETPLACE="$ROOT/.claude-plugin/marketplace.json"
-SKILLS="spec ok japanese-writing english-writing agent-docs tdd ui gitlab-mr"
+SKILLS="spec ok japanese-writing english-writing agent-docs tdd ui gitlab-mr
+switch-base sync-base rebase cleanup-merged release mr mr-main mr-qa merge-develop switch-develop-branch"
+# The git routines that read the repository's branch model, and the aliases that only name another skill.
+BRANCH_SKILLS="switch-base sync-base rebase cleanup-merged release mr mr-main mr-qa"
+ALIASES="merge-develop:sync-base switch-develop-branch:switch-base"
+# The git routines the model may start on its own; the rest wait for a person.
+MODEL_GIT_SKILLS="switch-base sync-base"
+VERSIONS="$ROOT/versions.txt"
 
 # frontmatter FILE KEY: print the value of KEY in the YAML front matter of FILE.
 frontmatter() {
@@ -49,10 +56,26 @@ marketplace_points_here() {
   test -n "$name"
   json_has "$MARKETPLACE" 'plugins[].name' "$name"
   json_has "$MARKETPLACE" 'plugins[].source' ./plugin
-  test "$(json_values "$MARKETPLACE" 'plugins[].name' | wc -l)" -eq 1
+  # The one plugin with a path in this repository is the harness's; every other entry is an external plugin.
+  test "$(json_values "$MARKETPLACE" 'plugins[].source' | wc -l)" -eq 1
 }
 
-eight_skills() {
+# The external plugins the marketplace lists are those of the version list, at the same commit, and the harness's
+# plugin depends on each, so installing it brings them.
+external_plugins_pinned() {
+  harness=$(json_values "$MANIFEST" name)
+  listed=$(awk '$1 == "plugin"' "$VERSIONS" | wc -l)
+  test "$listed" -ge 1
+  test "$(json_values "$MARKETPLACE" 'plugins[].name' | grep -cvx "$harness")" -eq "$listed"
+  test "$(json_values "$MARKETPLACE" 'plugins[].source.sha' | wc -l)" -eq "$listed"
+  awk '$1 == "plugin" { print $2, $3 }' "$VERSIONS" | while read -r name sha; do
+    json_has "$MARKETPLACE" 'plugins[].name' "$name" || { echo "the marketplace does not list $name"; exit 1; }
+    json_has "$MARKETPLACE" 'plugins[].source.sha' "$sha" || { echo "the marketplace does not pin $name at $sha"; exit 1; }
+    json_has "$MARKETPLACE" 'plugins[].dependencies[]' "$name" || { echo "the harness's plugin does not depend on $name"; exit 1; }
+  done
+}
+
+listed_skills() {
   found=$(cd "$PLUGIN/skills" && for d in */; do printf '%s\n' "${d%/}"; done | sort)
   # shellcheck disable=SC2086
   want=$(printf '%s\n' $SKILLS | sort)
@@ -96,11 +119,51 @@ gitlab_mr_ready_unless_work_remains() {
   esac
 }
 
+# aliases: each alias is for a person only and names the skill it runs.
+aliases_name_their_target() {
+  for pair in $ALIASES; do
+    f="$PLUGIN/skills/${pair%%:*}/SKILL.md"
+    test "$(frontmatter "$f" disable-model-invocation)" = true || { echo "the model can start ${pair%%:*}"; return 1; }
+    grep -q "\`${pair#*:}\`" "$f" || { echo "${pair%%:*} does not name ${pair#*:}"; return 1; }
+  done
+}
+
+# The section that finds the branches reads the same in every skill that has it.
+branch_model_section() {
+  awk '/^## Branches$/ { on = 1; print; next } /^## / { on = 0 } on' "$1"
+}
+
+branch_model_same_everywhere() {
+  first=
+  for s in $BRANCH_SKILLS; do
+    f="$PLUGIN/skills/$s/SKILL.md"
+    sec=$(branch_model_section "$f")
+    test -n "$sec" || { echo "$s has no Branches section"; return 1; }
+    grep -q 'Branch model' "$f"
+    if [ -z "$first" ]; then first=$sec; continue; fi
+    test "$sec" = "$first" || { echo "the Branches section of $s differs"; return 1; }
+  done
+}
+
+git_skills_invocation() {
+  for s in $BRANCH_SKILLS merge-develop switch-develop-branch; do
+    v=$(frontmatter "$PLUGIN/skills/$s/SKILL.md" disable-model-invocation)
+    case " $MODEL_GIT_SKILLS " in
+      *" $s "*) test "$v" != true || { echo "the model cannot start $s"; return 1; } ;;
+      *) test "$v" = true || { echo "the model can start $s"; return 1; } ;;
+    esac
+  done
+}
+
 it "INV-10：プラグインがhookを持たない" no_hooks
 it "プラグインの定義が、Claude Codeの検証のコマンドを通る" validates
 it "marketplaceの定義が、このリポジトリのプラグインを指している" marketplace_points_here
-it "プラグインが、8つのスキルを含む" eight_skills
+it "プラグインが、18のスキルを含む" listed_skills
 it "スキルはどれも、名前と説明を持ち、500行以内である" skills_well_formed
 it "日本語の文章のスキルのtextlintのコマンドは、ユーザー層の道具のフォルダーを PATH の先頭に置く" textlint_command_finds_node
 it "GitLabのMRのスキルは、確認点か残りの作業があるときだけ、draftのオプションを付けさせる" gitlab_mr_ready_unless_work_remains
+it "marketplaceは、版の一覧で固定した外部のプラグインを同じコミットで載せ、ハーネスのプラグインはそれに依存する" external_plugins_pinned
+it "別名のスキルは、人だけが呼べ、呼び先のスキルを名指す" aliases_name_their_target
+it "ブランチを決める節は、それを持つgitのスキルのどれでも同じ文面である" branch_model_same_everywhere
+it "gitのスキルは、switch-base と sync-base だけをモデルが呼べ、ほかは人だけが呼べる" git_skills_invocation
 finish
