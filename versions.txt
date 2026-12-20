@@ -4,6 +4,9 @@
 # npm: ref is the version of the main package, checksum is the sha256 of package-lock.json in the url directory,
 #   which pins every package by its integrity hash.
 # skill: an external skill; ref is the 40-character commit SHA, url is the repository and, after #, the skill's folder.
+# plugin: an external plugin the marketplace lists as a dependency of the harness's plugin; ref is the 40-character
+#   commit SHA, also written in .claude-plugin/marketplace.json, url is the repository and, after #, the plugin's
+#   folder. `make update-plugins` moves it to the latest commit.
 # user-tool and user-npm are also installed into the user layer by `uskn-harness install`, as skills are.
 # checked: the date the entry was last checked (YYYY-MM-DD).
 action actions/checkout 3d3c42e5aac5ba805825da76410c181273ba90b1 - 2026-12-11 - -
@@ -18,3 +21,4 @@ user-tool node 26.15.0 4cb7bb2d4757f21159359588d340a77df31c6055af4948e0891de9104
 user-npm textlint 16.1.4 4a29339219b849f3a76ddd4385e4c70910be52114f269458d226a70dc45e6891 2026-12-11 - tools/textlint
 npm claude 2.1.341 5d6b80ed4420f20484d3638a71a38e8289b50bebb6c9a69dc8409ea432c95517 2026-12-11 - tools/claude
 skill grilling 26fa27ad68141638ee4bc87a99b37dbca79a13da - 2026-12-11 - https://github.com/mattpocock/skills#skills/productivity/grilling
+plugin commit-commands 30202c767cfaf325212b3921ab484f83adaec850 - 2026-12-20 - https://github.com/anthropics/claude-plugins-official#plugins/commit-commands

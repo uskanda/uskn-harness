@@ -1,11 +1,17 @@
 #!/bin/sh
 # INV-04: every entry of the version list is pinned by a 40-character SHA or by a version with a sha256 checksum,
-# and carries the date it was last checked; every `uses:` in the CI workflows is an entry of the list.
-# Usage: check-versions.sh [versions.txt] [workflows-dir]
+# and carries the date it was last checked; every `uses:` in the CI workflows is an entry of the list; and the
+# marketplace's external plugins are the list's `plugin` entries, pinned at the same commit.
+# Usage: check-versions.sh [versions.txt] [workflows-dir] [marketplace.json]
+# The marketplace defaults to .claude-plugin/marketplace.json beside the version list.
 # Line format: kind name ref checksum checked platform url ("-" for an empty field).
 set -eu
 list=${1:-versions.txt}
 workflows=${2:-.github/workflows}
+market=${3:-$(dirname "$list")/.claude-plugin/marketplace.json}
+here=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=scripts/plugins-lib.sh
+. "$here/plugins-lib.sh"
 status=0
 
 awk '
@@ -37,4 +43,16 @@ for f in "$workflows"/*.yml "$workflows"/*.yaml; do
     }
   done <"$tmp"
 done
+
+if [ -f "$market" ]; then
+  awk '$1 == "plugin" { print $2, $3 }' "$list" | sort >"$tmp"
+  market_plugins "$market" | sort | diff "$tmp" - >/dev/null || {
+    echo "check-versions: the external plugins of $market differ from the plugin entries of $list:"
+    market_plugins "$market" | sort | diff "$tmp" - | sed -n 's/^[<>] /  /p'
+    status=1
+  }
+elif grep -q '^plugin ' "$list"; then
+  echo "check-versions: $list pins plugins, but $market is missing"
+  status=1
+fi
 exit "$status"

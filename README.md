@@ -246,6 +246,7 @@ Linuxでは、sandboxの中から開発サーバーのポートを開けない�
 | 配るもの | 届け先 | 手段 |
 |---|---|---|
 | スキル | ユーザー層 | このリポジトリが公開する1つのプラグイン |
+| 外部のプラグイン | ユーザー層 | ハーネスのプラグインの依存として、同じmarketplaceに版を固定して載せる |
 | `dev` と `untrusted` の設定、全リポジトリに共通の短い指示、スキルが使う道具、外部のスキル | ユーザー層 | `uskn-harness install` |
 | pre-pushのhook、`.claude/settings.json`、検査の写し | 製品リポジトリ | `uskn-harness init` |
 
@@ -254,7 +255,7 @@ Linuxでは、sandboxの中から開発サーバーのポートを開けない�
 
 ### プラグイン
 
-プラグインはスキルだけを運ぶ。hookは持たない。スキルは次の8つである。
+プラグインはスキルだけを運ぶ。hookは持たない。スキルは次の18である。
 
 - `/spec`
 - `/ok`
@@ -264,9 +265,20 @@ Linuxでは、sandboxの中から開発サーバーのポートを開けない�
 - TDD
 - UIの指針
 - GitLabのMRを作る手順
+- gitの決まった手順：`switch-base`、`sync-base`、`rebase`、`cleanup-merged`、`release`
+- 統合先、既定のブランチ、QAのブランチへのMRとPR：`mr`、`mr-main`、`mr-qa`
+- 別名：`merge-develop`（`sync-base`）、`switch-develop-branch`（`switch-base`）
 
 スキルはどれも、名前と説明を持ち、500行以内にする。
-GitHubのcommit、push、PRには、Claude Codeの標準のコマンドを使う。
+gitのスキルは、所有者が別の端末で使う手順である。モデルが自分から呼べるのは `switch-base` と `sync-base` だけで、ほかは人が呼ぶ。
+統合先などのブランチは、製品リポジトリの `AGENTS.md` の `## Branch model` の見出しの後のyamlで決める。
+yamlが決めないブランチは、リモートのブランチから推定する。`origin/develop` があれば統合先は `develop`、`origin/qa` があればQAのブランチは `qa` とする。
+GitHubのcommit、push、PRには、Claude Codeの標準のコマンドと、公式の `commit-commands` のプラグインを使う。
+`commit-commands` は、`/commit`、`/commit-push-pr`、`/clean_gone` を持つ。
+`commit-commands` は、ハーネスのプラグインの依存として、このリポジトリのmarketplaceに載せる。ハーネスのプラグインを入れると、一緒に入る。
+版は、上流のリポジトリのコミットで固定し、`versions.txt` とmarketplaceの両方に書く。`make verify` は、両方の固定が同じことを確かめる。
+`make update-plugins` は、上流で最後にそのプラグインのフォルダーを変えたコミットへ、両方の固定を書き換える。変更はPRで出し、評価を通った後に `stable` が進む。
+上流のプラグインが版の番号を変えていないとき、Claude Codeは入っている写しを更新しない。そのときは、`make update-plugins` が出力する入れ直しのコマンドを、各端末で実行する。
 PRとMRは、`make verify` が通り、所有者への確認点と残りの作業が無いとき、レビューできる状態で出す。
 どれかが残るときは、draftで出し、本文の冒頭に残りを書く。残りが片付いたら、draftを外す。
 改善のループのPRは、この規則の対象でなく、常にdraftで出す。
@@ -323,7 +335,7 @@ PRとMRは、`make verify` が通り、所有者への確認点と残りの作�
 
 ### 固定する版
 
-外部のスキル、道具、CIが使う外部の部品は、`versions.txt` に版を固定して並べる。各項目は、確かめた日付を持つ。
+外部のスキル、外部のプラグイン、道具、CIが使う外部の部品は、`versions.txt` に版を固定して並べる。各項目は、確かめた日付を持つ。
 npmで入れる道具は、`tools/<名前>/` のロックファイルが各パッケージを完全性のハッシュで固定し、`versions.txt` がロックファイルを固定する。
 `make setup` は、その版の道具を入れる。CI、クラウドのセッション、手元の端末が、同じ `make setup` を使う。
 `install` がユーザー層に入れる道具と外部のスキルも、その版だけにする。
