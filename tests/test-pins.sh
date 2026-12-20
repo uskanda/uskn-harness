@@ -88,8 +88,72 @@ setup_installs_only_listed() {
   test ! -e "$d/tools/bin/alpha"
 }
 
+# market DIR NAME SHA: a marketplace in DIR/marketplace.json with the harness's plugin and one external plugin.
+market() {
+  cat >"$1/marketplace.json" <<EOF
+{
+  "name": "uskn-harness",
+  "owner": { "name": "test" },
+  "plugins": [
+    { "name": "uskn-harness", "source": "./plugin", "dependencies": ["$2"] },
+    { "name": "$2", "source": { "source": "git-subdir", "url": "file://$1/upstream", "path": "plugins/$2", "sha": "$3" } }
+  ]
+}
+EOF
+}
+
+marketplace_matches_list() {
+  d=$(scratch)
+  write_versions "$d" "plugin foo $SHA - 2026-12-11 - file://$d/upstream#plugins/foo"
+  market "$d" foo "$SHA"
+  sh "$CHECK" "$d/versions.txt" "$d/workflows" "$d/marketplace.json"
+  market "$d" foo 0000000000000000000000000000000000000000
+  fails sh "$CHECK" "$d/versions.txt" "$d/workflows" "$d/marketplace.json"
+  # An external plugin the version list does not pin.
+  market "$d" bar "$SHA"
+  fails sh "$CHECK" "$d/versions.txt" "$d/workflows" "$d/marketplace.json"
+}
+
+# upstream DIR: a repository holding plugins/foo with two commits; prints the first commit, then the second.
+upstream() {
+  git init -q "$1"
+  git -C "$1" config user.email test@example.invalid
+  git -C "$1" config user.name test
+  git -C "$1" config commit.gpgsign false
+  mkdir -p "$1/plugins/foo/.claude-plugin"
+  echo '{ "name": "foo" }' >"$1/plugins/foo/.claude-plugin/plugin.json"
+  git -C "$1" add -A
+  git -C "$1" commit -q -m one
+  git -C "$1" rev-parse HEAD
+  echo '{ "name": "foo", "description": "two" }' >"$1/plugins/foo/.claude-plugin/plugin.json"
+  git -C "$1" commit -q -am two
+  git -C "$1" rev-parse HEAD
+}
+
+update_moves_pins() {
+  d=$(scratch)
+  shas=$(upstream "$d/upstream")
+  old=$(echo "$shas" | sed -n 1p)
+  new=$(echo "$shas" | sed -n 2p)
+  write_versions "$d" "plugin foo $old - 2026-12-01 - file://$d/upstream#plugins/foo"
+  market "$d" foo "$old"
+  sh "$ROOT/scripts/update-plugins.sh" "$d/versions.txt" "$d/marketplace.json" >"$d/out"
+  grep -q "foo $old -> $new" "$d/out"
+  awk '$1 == "plugin" { print $3, $5 }' "$d/versions.txt" | grep -qx "$new $(date +%Y-%m-%d)"
+  grep -q "\"sha\": \"$new\"" "$d/marketplace.json"
+  fails grep -q "$old" "$d/marketplace.json"
+  sh "$CHECK" "$d/versions.txt" "$d/workflows" "$d/marketplace.json"
+  # A second run finds nothing newer and changes nothing.
+  cp "$d/versions.txt" "$d/before"
+  sh "$ROOT/scripts/update-plugins.sh" "$d/versions.txt" "$d/marketplace.json" >"$d/out"
+  grep -q "foo is at the latest commit" "$d/out"
+  cmp "$d/before" "$d/versions.txt"
+}
+
 it "INV-04：版の一覧の各項目が、40桁のSHAか、版とチェックサムを持つ" entries_pinned
 it "INV-04：版の一覧の各項目が、確かめた日付を持つ" entries_dated
 it "INV-04：CIの設定が使う外部の部品が、すべて版の一覧にある" ci_parts_listed
+it "INV-04：marketplaceの外部のプラグインが版の一覧と食い違うとき、検査が失敗する" marketplace_matches_list
+it "update-plugins は、外部のプラグインを上流の最新のコミットに固定し直し、版の一覧とmarketplaceをそろえる" update_moves_pins
 it "INV-05：make setup が、版の一覧にある道具だけを入れる" setup_installs_only_listed
 finish

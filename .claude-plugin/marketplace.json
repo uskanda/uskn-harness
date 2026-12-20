@@ -1,6 +1,6 @@
 {
   "name": "uskn-harness",
-  "description": "The owner's harness for agentic coding, as one plugin of skills.",
+  "description": "The owner's harness for agentic coding: one plugin of skills, and the external plugins it depends on.",
   "owner": {
     "name": "uskanda"
   },
@@ -8,7 +8,20 @@
     {
       "name": "uskn-harness",
       "source": "./plugin",
-      "description": "Planning with /spec and /ok, writing rules, TDD, UI guidelines, and GitLab merge requests."
+      "description": "Planning with /spec and /ok, writing rules, TDD, UI guidelines, and git and merge-request routines.",
+      "dependencies": [
+        "commit-commands"
+      ]
+    },
+    {
+      "name": "commit-commands",
+      "source": {
+        "source": "git-subdir",
+        "url": "https://github.com/anthropics/claude-plugins-official.git",
+        "path": "plugins/commit-commands",
+        "sha": "30202c767cfaf325212b3921ab484f83adaec850"
+      },
+      "description": "Anthropic's /commit, /commit-push-pr, and /clean_gone, pinned by versions.txt."
     }
   ]
 }

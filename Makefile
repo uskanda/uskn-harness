@@ -9,7 +9,7 @@ CHECKS := check-invariants check-invariant-change check-versions check-adr check
 # Each check records a failure of the verify convention in the outcomes log before it fails.
 FAIL = || { sh scripts/record-outcome.sh verify verify-fail 1; exit 1; }
 
-.PHONY: verify setup behaviors $(CHECKS)
+.PHONY: verify setup behaviors update-plugins $(CHECKS)
 
 verify: $(CHECKS)
 	@sh scripts/record-outcome.sh verify verify-pass 1
@@ -20,6 +20,10 @@ setup:
 behaviors:
 	@sh scripts/behaviors.sh AGENTS.md tests
 
+# Move the external plugins of versions.txt and the marketplace to their latest upstream commits.
+update-plugins:
+	sh scripts/update-plugins.sh versions.txt .claude-plugin/marketplace.json
+
 check-invariants:
 	sh scripts/check-invariants.sh AGENTS.md tests $(FAIL)
 
@@ -27,7 +31,7 @@ check-invariant-change:
 	sh scripts/check-invariant-change.sh . $(FAIL)
 
 check-versions:
-	sh scripts/check-versions.sh versions.txt .github/workflows $(FAIL)
+	sh scripts/check-versions.sh versions.txt .github/workflows .claude-plugin/marketplace.json $(FAIL)
 
 check-adr:
 	sh scripts/check-adr.sh docs/adr $(FAIL)
