@@ -333,27 +333,42 @@ host_settings_layered() {
   cmp "$(C uskn-harness/untrusted/settings.json)" "$ROOT/tiers/untrusted/settings.json"
 }
 
-host_remembered() {
+# as_host NAME: `hostname` on $W/bin answers NAME.
+as_host() {
+  printf '#!/bin/sh\necho %s\n' "$1" >"$W/bin/hostname"
+  chmod +x "$W/bin/hostname"
+}
+
+host_flag_wins() {
   host_env
+  mkdir -p "$W/hosts/other"
+  echo '{ "permissions": { "deny": ["Bash(other-only *)"] } }' >"$W/hosts/other/settings.json"
+  as_host other
   hinstall --host mac >/dev/null
-  sed 's/"Bash(mac-only \*)"/"Bash(mac-only *)", "Bash(later *)"/' "$W/hosts/mac/settings.json" >"$W/new"
-  cp "$W/new" "$W/hosts/mac/settings.json"
-  hinstall >"$W/out"
-  grep -q '^installed: settings.json' "$W/out"
-  grep -q 'Bash(later \*)' "$(C settings.json)"
   has_all "$(C settings.json)"
+  fails grep -q 'other-only' "$(C settings.json)"
+  # Nothing is remembered: the next run without --host follows the host name.
+  hinstall >/dev/null
+  grep -q 'other-only' "$(C settings.json)"
+}
+
+no_host_flag() {
+  host_env
+  as_host mac
+  hinstall --no-host >"$W/out"
+  cmp "$(C settings.json)" "$ROOT/tiers/dev/settings.json"
+  fails grep -q 'mac-only' "$W/out"
+  fails hinstall --no-host --host mac >/dev/null 2>&1
 }
 
 host_from_hostname() {
   host_env
-  printf '#!/bin/sh\necho mac\n' >"$W/bin/hostname"
-  chmod +x "$W/bin/hostname"
+  as_host mac
   hinstall >/dev/null
   has_all "$(C settings.json)"
   # A host without a folder of its own gets the common settings alone.
   host_env
-  printf '#!/bin/sh\necho elsewhere\n' >"$W/bin/hostname"
-  chmod +x "$W/bin/hostname"
+  as_host elsewhere
   hinstall >/dev/null
   cmp "$(C settings.json)" "$ROOT/tiers/dev/settings.json"
 }
@@ -397,13 +412,14 @@ host_without_node() {
   grep -q 'node' "$W/out"
   cmp "$(C settings.json)" "$ROOT/tiers/dev/settings.json"
   # Once node is there, the next run layers the host's settings over what the first one placed.
-  hinstall >/dev/null
+  hinstall --host mac >/dev/null
   has_all "$(C settings.json)"
 }
 
 host_doctor() {
   host_env
-  hinstall --host mac >/dev/null
+  as_host mac
+  hinstall >/dev/null
   grep -v 'mac-only' "$(C settings.json)" >"$W/new"
   cp "$W/new" "$(C settings.json)"
   r=$(scratch)
@@ -424,13 +440,14 @@ it "install は、プラグインの導入で設定に足されたキーを残�
 it "install は、ハーネスの置くキーの中に人が足した設定を残し、ハーネスの設定がそろっていれば衝突にしない" person_additions_kept
 it "install は、版の一覧から外れた外部のスキルを、消す前に示してから消す" dropped_skill_removed
 it "install --host は、共通の dev の設定に、その端末の設定を重ねて置く" host_settings_layered
-it "install は、--host で選んだ端末を覚え、次からは --host が無くても同じ端末の設定を重ねる" host_remembered
+it "install は、--host で選んだ端末を、ホスト名と同じ名前の端末より優先し、選んだ端末を覚えない" host_flag_wins
+it "install --no-host は、ホスト名と同じ名前の端末の設定があっても、共通の設定だけを置く" no_host_flag
 it "install は、--host が無いとき、ホスト名と同じ名前の端末の設定があれば重ね、無ければ共通の設定だけを置く" host_from_hostname
 it "install --host は、端末の設定が無い名前のとき、何も書かずに失敗する" unknown_host_fails
 it "install は、端末の設定が共通の設定の値を変えるとき、何も書かずに失敗する" host_cannot_override
 it "INV-08：install は、端末の設定が書き込みの許可を足すとき、何も書かずに失敗する" host_cannot_grant_writes
 it "install は、node が無いとき、共通の設定だけを置いて失敗し、次の実行で端末の設定を重ねる" host_without_node
-it "doctor は、覚えた端末の設定も含めて、ユーザー層の設定を比べる" host_doctor
+it "doctor は、ホスト名と同じ名前の端末の設定も含めて、ユーザー層の設定を比べる" host_doctor
 it "install を2回続けて実行すると、2回目は何も変えない" second_run_changes_nothing
 it "install は、dev の設定、untrusted の設定、共通の指示、版の一覧にある外部のスキルを置く" places_everything
 it "install は、版の一覧と違う版の道具を入れない" only_listed_versions
