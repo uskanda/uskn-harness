@@ -39,4 +39,5 @@
 | `uskn-harness install` | ユーザー層の設定は、手で置くと端末ごとにずれる | test: INV-11：install は、書く前に差分を出力する | Claude Codeのプラグインが、設定と共通の指示も配れる |  |
 | `uskn-harness init` | 製品リポジトリのhookと検査は、手で置くと古い写しが残る | test: INV-06：init は、必須の3つのほかのファイルを、答えで選ばれたときだけ置く | 配るひな形と検査の写しが無くなる |  |
 | `uskn-harness doctor` | 配ったものが古いか欠けていても、人もモデルも気づかない | test: doctor は、何も問題が無いとき、終了コード0を返して何も書かない | `install` と `init` が無くなる |  |
+| `uskn-harness capture` | 人がユーザー層で手で変えた設定は、ハーネスへ戻す手順が無いと、端末に残ったまま次の `install` で衝突になる | test: capture は、ユーザー層で手で変えた設定と共通の指示を、mainから切ったブランチのコミットにしてPRを作り、cloneの作業ツリーを変えない | ユーザー層を手で変える運用が無くなる |  |
 | `uskn-harness untrusted` | `untrusted` の起動の引数を、人は毎回正しく打てない | test: uskn-harness untrusted の起動は、ユーザー層の設定を読み込まない | Claude Codeが、設定の組を名前で選ぶ起動を標準で持つ |  |
