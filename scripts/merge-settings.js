@@ -1,8 +1,9 @@
-// Layer a host's settings over the common settings of the user layer (`uskn-harness install --host`).
+// Layer a host's settings over the common settings of the user layer (`uskn-harness install`).
 //   node merge-settings.js BASE OVERLAY LABEL   print BASE with OVERLAY layered over it, as JSON
-// Objects merge key by key and arrays add the overlay's elements they lack, as Claude Code merges settings files.
-// The overlay only adds: a value BASE sets cannot change, and an overlay that grants writes outside the working
-// folders (INV-08) is refused. LABEL names the overlay in the messages.
+// Objects merge key by key, arrays add the overlay's elements they lack, and the overlay's other values replace
+// BASE's, as Claude Code layers settings files. A host's settings are the owner's for that machine, so they may
+// loosen the common ones (INV-08); an array only grows, so every deny rule of BASE stays (INV-09). LABEL names
+// the overlay in the messages.
 "use strict";
 const fs = require("fs");
 
@@ -22,38 +23,20 @@ function canon(v) {
 }
 
 const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
-const problems = [];
 
-function read(path) {
+function read(path, name) {
   try {
     return JSON.parse(fs.readFileSync(path, "utf8"));
   } catch (e) {
-    console.error(`${path}: ${e.message}`);
+    console.error(`${name}: ${e.message}`);
     process.exit(1);
   }
 }
 
-// Grants of writes outside the working folders, which no settings the harness ships may hold (INV-08).
-function checkGrants(overlay) {
-  const sandbox = isObject(overlay.sandbox) ? overlay.sandbox : {};
-  const fsys = isObject(sandbox.filesystem) ? sandbox.filesystem : {};
-  const perms = isObject(overlay.permissions) ? overlay.permissions : {};
-  if ("allowWrite" in fsys) problems.push("sandbox.filesystem.allowWrite grants writes outside the working folders");
-  if ("disabled" in fsys) problems.push("sandbox.filesystem.disabled lifts the sandbox's limit on writes");
-  if ("additionalDirectories" in perms) problems.push("permissions.additionalDirectories adds lasting working folders");
-  for (const rule of Array.isArray(perms.allow) ? perms.allow : []) {
-    if (typeof rule === "string" && /^(Edit|Write|NotebookEdit)(\(|$)/.test(rule)) {
-      problems.push(`permissions.allow ${JSON.stringify(rule)} grants an editing tool`);
-    }
-  }
-}
-
-function merge(base, overlay, path) {
+function merge(base, overlay) {
   if (isObject(base) && isObject(overlay)) {
     const out = { ...base };
-    for (const k of Object.keys(overlay)) {
-      out[k] = k in base ? merge(base[k], overlay[k], [...path, k]) : overlay[k];
-    }
+    for (const k of Object.keys(overlay)) out[k] = k in base ? merge(base[k], overlay[k]) : overlay[k];
     return out;
   }
   if (Array.isArray(base) && Array.isArray(overlay)) {
@@ -67,22 +50,13 @@ function merge(base, overlay, path) {
     }
     return out;
   }
-  if (canon(base) !== canon(overlay)) {
-    problems.push(`${path.join(".")} changes a value of the common settings (${JSON.stringify(base)})`);
-  }
-  return base;
+  return overlay;
 }
 
-const base = read(basePath);
-const overlay = read(overlayPath);
+const base = read(basePath, basePath);
+const overlay = read(overlayPath, label);
 if (!isObject(overlay)) {
   console.error(`${label}: not a JSON object`);
   process.exit(1);
 }
-checkGrants(overlay);
-const merged = merge(base, overlay, []);
-if (problems.length) {
-  for (const p of problems) console.error(`${label}: ${p}`);
-  process.exit(1);
-}
-process.stdout.write(JSON.stringify(merged, null, 2) + "\n");
+process.stdout.write(JSON.stringify(merge(base, overlay), null, 2) + "\n");
