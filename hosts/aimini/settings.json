@@ -13,6 +13,9 @@
   "agentPushNotifEnabled": true,
   "permissions": {
     "defaultMode": "auto",
+    "additionalDirectories": [
+      "/tmp"
+    ],
     "allow": [
       "Bash(git *)",
       "Bash(gh auth *)",
@@ -77,11 +80,19 @@
     }
   },
   "sandbox": {
+    "failIfUnavailable": false,
     "allowUnsandboxedCommands": true,
     "network": {
       "allowAllUnixSockets": true
     },
     "filesystem": {
+      "allowWrite": [
+        "~/.cache",
+        "~/.npm",
+        "~/.local/share/mise",
+        "~/.local/share/pnpm",
+        "~/.local/state"
+      ],
       "denyWrite": []
     },
     "excludedCommands": [
