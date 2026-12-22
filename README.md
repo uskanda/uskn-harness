@@ -304,6 +304,19 @@ PRとMRは、`make verify` が通り、所有者への確認点と残りの作�
 - 版の一覧から外れた外部のスキルなど、もう置かない管理下のファイルは、消す前に示してから消す。
 - 共通の指示は `~/.claude/CLAUDE.md` に置き、2,000バイト以内に保つ。
 
+#### 端末ごとの設定
+
+Claude Codeのユーザー層の設定は `~/.claude/settings.json` の1つだけで、端末ごとに上書きするファイルを持たない。
+そこで、特定の端末にだけ入れる設定は `hosts/<端末名>/settings.json` に置き、`install` が共通の `dev` の設定に重ねて置く。
+
+- 端末は `install --host <端末名>` で選ぶ。`install` はその名前を `~/.claude/uskn-harness/host` に覚え、次からは `--host` が無くても同じ端末の設定を重ねる。`--host -` を渡すと、端末の設定を重ねない。
+- `--host` が無く、覚えた端末が無いときは、`hostname -s` と同じ名前のフォルダーが `hosts/` にあれば、それを重ねる。
+- 重ね方は、Claude Codeが設定のファイルを重ねるのと同じである。オブジェクトはキーごとに重ね、配列には足りない要素を足す。
+- 端末の設定は、足すことだけができる。共通の設定が持つ値を変える設定があると、`install` は何も書かずに失敗する。
+- 作業フォルダーの外への書き込みを許す設定も、同じく失敗する（INV-08）。`sandbox.filesystem.allowWrite`、`sandbox.filesystem.disabled`、`permissions.additionalDirectories`、編集の道具の `allow` がこれにあたる。
+- 重ねるには、`install` が入れる `node` を使う。まだ無い端末では、共通の設定だけを置いて失敗する。もう一度 `install` を実行すると、端末の設定を重ねる。
+- `doctor` は、覚えた端末の設定も含めて比べる。
+
 | 置くもの | 置き場 |
 |---|---|
 | `dev` の設定 | `~/.claude/settings.json` |
