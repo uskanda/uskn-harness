@@ -1,10 +1,10 @@
 #!/bin/sh
 # uskn-harness: commands a person runs from a clone of this repository.
-#   install [--dry-run] [--adopt] [--yes] [--host NAME]
+#   install [--dry-run] [--adopt] [--yes] [--host NAME | --no-host]
 #                                   put the user layer's settings, instructions, external skills, and tools in place;
-#                                   the settings of host NAME (hosts/NAME/settings.json) are layered over the common
-#                                   ones. NAME is remembered; without it, the remembered one or the host name is
-#                                   used, and `-` means none.
+#                                   the settings of a host (hosts/NAME/settings.json) are layered over the common
+#                                   ones: of NAME, else of the host this machine is named as, if it has settings.
+#                                   --no-host places the common ones alone.
 #   init [--unattended yes|no] [--protected yes|no] [--checks yes|no] [--yes]
 #                                   put the chosen templates and checks in the product repository here
 #                                   Both show what they would write, then ask at a terminal; away from one, they
@@ -25,7 +25,7 @@ CHECK_FILES="harness-lib.sh check-invariants.sh check-invariant-change.sh check-
 behaviors.sh check-decisions.sh check-plans.sh"
 
 usage() {
-  echo "usage: uskn-harness install [--dry-run] [--adopt] [--yes] [--host NAME]" >&2
+  echo "usage: uskn-harness install [--dry-run] [--adopt] [--yes] [--host NAME | --no-host]" >&2
   echo "       uskn-harness init [--unattended yes|no] [--protected yes|no] [--checks yes|no] [--yes]" >&2
   echo "       uskn-harness doctor" >&2
   echo "       uskn-harness untrusted [claude arguments...]" >&2
@@ -60,14 +60,14 @@ put() {
   cp "$1" "$work/stage/$2"
 }
 
-# pick_host: set host to the host whose settings are layered: the one named by --host (host_arg), else the one
-# install remembered, else the one named as this machine is, if it has settings. `-` means none.
+# pick_host: set host to the host whose settings are layered: none with --no-host (host_arg `-`), the one named
+# by --host (host_arg), else the one this machine is named as (`hostname -s`), if it has settings.
 pick_host() {
   host=
-  if [ -n "$host_arg" ]; then
+  if [ "$host_arg" = - ]; then
+    return 0
+  elif [ -n "$host_arg" ]; then
     host=$host_arg
-  elif [ -f "$state/host" ]; then
-    host=$(cat "$state/host")
   else
     _name=$(hostname -s 2>/dev/null || hostname 2>/dev/null || true)
     case $_name in
@@ -75,7 +75,6 @@ pick_host() {
       *) [ -f "$hosts/$_name/settings.json" ] && host=$_name ;;
     esac
   fi
-  [ "$host" = - ] && host=
   [ -n "$host" ] || return 0
   case $host in
     .* | *[!A-Za-z0-9._-]*)
@@ -84,7 +83,7 @@ pick_host() {
       ;;
   esac
   if [ ! -f "$hosts/$host/settings.json" ]; then
-    echo "$cmd: hosts/$host/settings.json does not exist (pass --host - for the common settings alone)" >&2
+    echo "$cmd: hosts/$host/settings.json does not exist (pass --no-host for the common settings alone)" >&2
     exit 1
   fi
 }
@@ -264,9 +263,13 @@ install() {
       --adopt) adopt=yes ;;
       --yes) yes=yes ;;
       --host)
-        [ $# -ge 2 ] && [ -n "$2" ] || usage
+        [ $# -ge 2 ] && [ -n "$2" ] && [ "$2" != - ] && [ -z "$host_arg" ] || usage
         host_arg=$2
         shift
+        ;;
+      --no-host)
+        [ -z "$host_arg" ] || usage
+        host_arg=-
         ;;
       *) usage ;;
     esac
@@ -376,10 +379,6 @@ install() {
   if ! cmp -s "$work/installed" "$state/installed" 2>/dev/null; then
     mkdir -p "$state"
     cp "$work/installed" "$state/installed"
-  fi
-  if [ -n "$host_arg" ] && [ "$(cat "$state/host" 2>/dev/null || true)" != "$host_arg" ]; then
-    mkdir -p "$state"
-    printf '%s\n' "$host_arg" >"$state/host"
   fi
   [ "$conflicts" -eq 0 ] && [ "$host_pending" = no ]
 }
