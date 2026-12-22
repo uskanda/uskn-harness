@@ -313,7 +313,8 @@ Claude Codeのユーザー層の設定は `~/.claude/settings.json` の1つだ�
 - `--host` が無く、覚えた端末が無いときは、`hostname -s` と同じ名前のフォルダーが `hosts/` にあれば、それを重ねる。
 - 重ね方は、Claude Codeが設定のファイルを重ねるのと同じである。オブジェクトはキーごとに重ね、配列には足りない要素を足す。
 - 端末の設定は、足すことだけができる。共通の設定が持つ値を変える設定があると、`install` は何も書かずに失敗する。
-- 作業フォルダーの外への書き込みを許す設定も、同じく失敗する（INV-08）。`sandbox.filesystem.allowWrite`、`sandbox.filesystem.disabled`、`permissions.additionalDirectories`、編集の道具の `allow` がこれにあたる。
+- 作業フォルダーの外への書き込みを許す設定も、同じく失敗する（INV-08）。
+  対象は `sandbox.filesystem` の `allowWrite` と `disabled`、`permissions.additionalDirectories`、編集の道具の `allow` である。
 - 重ねるには、`install` が入れる `node` を使う。まだ無い端末では、共通の設定だけを置いて失敗する。もう一度 `install` を実行すると、端末の設定を重ねる。
 - `doctor` は、覚えた端末の設定も含めて比べる。
 
