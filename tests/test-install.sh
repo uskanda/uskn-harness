@@ -386,23 +386,29 @@ bad_host() {
   printf '%s\n' "$2" >"$W/hosts/$1/settings.json"
 }
 
-host_cannot_override() {
+host_may_override() {
   host_env
-  bad_host off '{ "sandbox": { "enabled": false } }'
-  fails hinstall --host off >"$W/out" 2>&1
-  grep -q 'sandbox.enabled' "$W/out"
-  test -z "$(find "$W/home" -mindepth 1 | head -n 1)"
+  bad_host loose '{ "sandbox": { "failIfUnavailable": false } }'
+  hinstall --host loose >/dev/null
+  json_has "$(C settings.json)" sandbox.failIfUnavailable false
+  fails json_has "$(C settings.json)" sandbox.failIfUnavailable true
 }
 
-host_cannot_grant_writes() {
+host_may_grant_writes() {
   host_env
-  bad_host w1 '{ "sandbox": { "filesystem": { "allowWrite": ["~"] } } }'
-  bad_host w2 '{ "permissions": { "allow": ["Edit(~/notes/**)"] } }'
-  bad_host w3 '{ "permissions": { "additionalDirectories": ["~/Apps"] } }'
-  for h in w1 w2 w3; do
-    fails hinstall --host "$h" >"$W/out" 2>&1
-    grep -q "hosts/$h" "$W/out"
-    test -z "$(find "$W/home" -mindepth 1 | head -n 1)"
+  bad_host w '{ "sandbox": { "filesystem": { "allowWrite": ["~/.cache"] } }, "permissions": { "additionalDirectories": ["/srv/shared"] } }'
+  hinstall --host w >/dev/null
+  # shellcheck disable=SC2088 # a settings value, meant literally
+  json_has "$(C settings.json)" 'sandbox.filesystem.allowWrite[]' '~/.cache'
+  json_has "$(C settings.json)" 'permissions.additionalDirectories[]' /srv/shared
+}
+
+host_keeps_denies() {
+  host_env
+  bad_host d '{ "permissions": { "deny": [], "allow": ["Bash(*uskn-harness install*)"] } }'
+  hinstall --host d >/dev/null
+  json_values "$ROOT/tiers/dev/settings.json" 'permissions.deny[]' | while IFS= read -r rule; do
+    json_has "$(C settings.json)" 'permissions.deny[]' "$rule"
   done
 }
 
@@ -444,8 +450,9 @@ it "install は、--host で選んだ端末を、ホスト名と同じ名前の�
 it "install --no-host は、ホスト名と同じ名前の端末の設定があっても、共通の設定だけを置く" no_host_flag
 it "install は、--host が無いとき、ホスト名と同じ名前の端末の設定があれば重ね、無ければ共通の設定だけを置く" host_from_hostname
 it "install --host は、端末の設定が無い名前のとき、何も書かずに失敗する" unknown_host_fails
-it "install は、端末の設定が共通の設定の値を変えるとき、何も書かずに失敗する" host_cannot_override
-it "INV-08：install は、端末の設定が書き込みの許可を足すとき、何も書かずに失敗する" host_cannot_grant_writes
+it "install は、端末の設定が共通の設定の値を変えるとき、端末の設定の値を置く" host_may_override
+it "INV-08：端末の設定だけは、作業フォルダーの外への書き込みの許可を持て、install はそれを置く" host_may_grant_writes
+it "INV-09：端末の設定を重ねても、共通の設定の deny の規則はすべて残る" host_keeps_denies
 it "install は、node が無いとき、共通の設定だけを置いて失敗し、次の実行で端末の設定を重ねる" host_without_node
 it "doctor は、ホスト名と同じ名前の端末の設定も含めて、ユーザー層の設定を比べる" host_doctor
 it "install を2回続けて実行すると、2回目は何も変えない" second_run_changes_nothing
