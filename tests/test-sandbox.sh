@@ -15,6 +15,9 @@ HOOK="$ROOT/templates/product/.githooks/pre-push"
 UNPROTECTED_HOOK="$ROOT/templates/product-unprotected/.githooks/pre-push"
 TIERS="$DEV $UNTRUSTED"
 SHIPPED="$DEV $UNTRUSTED $PROTECTED $ROOT/.claude/settings.json"
+# The settings `install` puts in the user layer: the common `dev` settings and every host's settings over them.
+USER_LAYER=$DEV
+for _h in "$ROOT"/hosts/*/settings.json; do USER_LAYER="$USER_LAYER $_h"; done
 
 # bash_denied SETTINGS COMMAND: COMMAND matches a Bash deny rule (a rule's `*` matches any text, as a shell glob does).
 bash_denied() {
@@ -292,6 +295,81 @@ protected_has_no_main_guard() {
   done
 }
 
+# credential_modes SETTINGS: one line `PATH MODE` for each entry of sandbox.credentials.files.
+credential_modes() {
+  json_paths "$1" | awk '
+    index($0, "sandbox.credentials.files[].path=") == 1 { p = substr($0, 34) }
+    index($0, "sandbox.credentials.files[].mode=") == 1 { m = substr($0, 34) }
+    p != "" && m != "" { print p " " m; p = ""; m = "" }
+  '
+}
+
+# The sandbox hides SSH and cloud credentials by itself since 2.1.341, but not npm's or Docker's. The gh hosts file
+# stays readable: a sandboxed `git push` authenticates with its token (docs/assumptions.md).
+dev_hides_package_credentials() {
+  for p in '~/.npmrc' '~/.docker/config.json'; do
+    credential_modes "$DEV" | grep -qxF "$p deny" || { echo "not hidden: $p"; return 1; }
+  done
+  if credential_modes "$DEV" | grep -q '^~/.config/gh'; then echo "gh hidden in the common settings"; return 1; fi
+}
+
+# An agent installing a skill from the public skills.sh listing: in December 2026 most of it was fake.
+skills_add_denied() {
+  for s in $SHIPPED; do
+    for c in "npx skills add owner/repo" "npx -y skills add owner/repo" "npx --yes skills@latest add owner/repo" \
+      "npx skills@1.2.3 add owner/repo --skill x" "bunx skills add owner/repo" "pnpm dlx skills add owner/repo" \
+      "yarn dlx skills add owner/repo" "pnpx skills add owner/repo" "npm exec skills add owner/repo" \
+      "sh -c 'npx skills add owner/repo'" "cd repo && npx skills add owner/repo"; do
+      bash_denied "$s" "$c" || { echo "$s does not deny: $c"; return 1; }
+    done
+    for c in "cd skills && git add ." "git add skills/ui" "ls ~/.claude/skills" "npx prettier --write skills/ui"; do
+      if bash_denied "$s" "$c"; then echo "$s denies: $c"; return 1; fi
+    done
+  done
+}
+
+# In a host's settings, a command that runs outside the sandbox does not also skip the prompt: git, for one, can
+# start any program (`git -c alias.x='!sh' x`).
+host_excluded_commands_not_allowed() {
+  for s in "$ROOT"/hosts/*/settings.json; do
+    json_values "$s" 'sandbox.excludedCommands[]' | while IFS= read -r e; do
+      if json_has "$s" 'permissions.allow[]' "Bash($e)"; then echo "$s allows excluded: $e"; exit 1; fi
+    done || return 1
+  done
+}
+
+# Every Unix socket includes Docker's, which controls the host.
+no_all_unix_sockets() {
+  for s in $SHIPPED $USER_LAYER; do
+    if json_has "$s" sandbox.network.allowAllUnixSockets true; then echo "all sockets in $s"; return 1; fi
+  done
+}
+
+# In the user layer, Claude Code ignores a top-level effortLevel for Opus 5.5, Sonnet 5.5, Haiku 5.5, Fable 5.2, and
+# newer models; a level goes per model under modelSettings.
+user_layer_effort_per_model() {
+  for s in $USER_LAYER; do
+    if json_paths "$s" | grep -q '^effortLevel='; then echo "top-level effortLevel in $s"; return 1; fi
+  done
+}
+
+# Hosts follow `stable`, the commit that passed the evals, as README says.
+hosts_follow_stable() {
+  for s in "$ROOT"/hosts/*/settings.json; do
+    r=$(json_values "$s" 'extraKnownMarketplaces.uskn-harness.source.ref')
+    if [ -n "$r" ] && [ "$r" != stable ]; then echo "$s follows $r"; return 1; fi
+  done
+}
+
+# The gh hosts file is hidden on a host whose git and gh run outside the sandbox.
+host_hides_gh_when_git_excluded() {
+  for s in "$ROOT"/hosts/*/settings.json; do
+    json_has "$s" 'sandbox.excludedCommands[]' 'git *' || continue
+    json_has "$s" 'sandbox.excludedCommands[]' 'gh *' || continue
+    credential_modes "$s" | grep -qxF '~/.config/gh/hosts.yml deny' || { echo "gh token readable: $s"; return 1; }
+  done
+}
+
 tests_stay_in_tmpdir() {
   tmp="/$(printf 't''mp')"
   for f in "$ROOT"/tests/*.sh; do
@@ -325,5 +403,12 @@ it "uskn-harness untrusted の起動は、cloneの設定にコミットしてい
 it "untrusted の設定は、作業フォルダーの外の読み取りを拒否する" untrusted_blocks_outside_reads
 it "ブランチ保護が無いと答えたリポジトリに置くpre-pushのhookは、クラウドのセッションからの統合先のブランチへのpushを、コマンドの書き方によらず止める" unprotected_blocks_cloud_main_push
 it "ブランチ保護があると答えたリポジトリに置くpre-pushのhookと設定は、mainへのpushを止める仕組みを含まない" protected_has_no_main_guard
+it "dev の設定は、sandboxの中から npm と Docker の資格情報を読ませず、gh のトークンは読ませる" dev_hides_package_credentials
+it "配る設定のどれも、エージェントが skills.sh の一覧からスキルを入れるコマンドを拒否し、似た形の無害なコマンドは拒否しない" skills_add_denied
+it "端末の設定は、sandboxの外で動かすコマンドを、確認なしの許可の一覧に入れない" host_excluded_commands_not_allowed
+it "配る設定と端末の設定のどれも、sandboxの中からすべてのUnixソケットへの接続を許さない" no_all_unix_sockets
+it "ユーザー層に置く設定は、新しいモデルで無視される最上位の effortLevel を持たない" user_layer_effort_per_model
+it "端末の設定は、ハーネスのプラグインを stable の参照で追う" hosts_follow_stable
+it "git と gh をsandboxの外で動かす端末の設定は、sandboxの中から gh のトークンを読ませない" host_hides_gh_when_git_excluded
 it "テストが、\$TMPDIR の外に一時ファイルを作る書き方をしていない" tests_stay_in_tmpdir
 finish
