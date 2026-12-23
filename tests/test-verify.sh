@@ -58,9 +58,56 @@ run_leaves_no_temp_files() {
   test ! -e "$(cat "$d/home")"
 }
 
+
+# fake_tests DIR: two test files in DIR/tests printing what tests/lib.sh prints; one case of the second fails
+# when FAKE_FAIL is set.
+fake_tests() {
+  mkdir -p "$1/tests"
+  printf '%s\n' "echo 'ok   一つ目'" "echo 'ok   二つ目'" >"$1/tests/test-a.sh"
+  # shellcheck disable=SC2016
+  printf '%s\n' 'if [ -n "${FAKE_FAIL:-}" ]; then' "  echo 'FAIL 三つ目'; echo '     期待は3、結果は2'; exit 1" 'fi' \
+    "echo 'ok   三つ目'" >"$1/tests/test-b.sh"
+}
+
+# When every test passes, the run prints one line with the count; each passing case is not listed.
+quiet_when_passing() {
+  d=$(scratch)
+  fake_tests "$d"
+  (unset CI USKN_TEST_VERBOSE; sh "$ROOT/scripts/run-tests.sh" "$d/tests") >"$d/out"
+  test "$(wc -l <"$d/out" | tr -d ' ')" = 1
+  grep -q '3 passed' "$d/out"
+}
+
+# A failing run prints the failing case and its log in full, and the count; passing cases stay out.
+failures_in_full() {
+  d=$(scratch)
+  fake_tests "$d"
+  if (unset CI USKN_TEST_VERBOSE; FAKE_FAIL=1 sh "$ROOT/scripts/run-tests.sh" "$d/tests") >"$d/out"; then
+    echo "the run passed"; exit 1
+  fi
+  grep -qx 'FAIL 三つ目' "$d/out"
+  grep -qx '     期待は3、結果は2' "$d/out"
+  grep -q 'test-b.sh' "$d/out"
+  grep -q '2 passed, 1 failed' "$d/out"
+  fails grep -q '^ok ' "$d/out"
+}
+
+# USKN_TEST_VERBOSE=1 lists every case, as CI does.
+verbose_lists_every_case() {
+  d=$(scratch)
+  fake_tests "$d"
+  (unset CI; USKN_TEST_VERBOSE=1 sh "$ROOT/scripts/run-tests.sh" "$d/tests") >"$d/out"
+  test "$(grep -c '^ok ' "$d/out")" = 3
+  (unset USKN_TEST_VERBOSE; CI=true sh "$ROOT/scripts/run-tests.sh" "$d/tests") >"$d/out"
+  test "$(grep -c '^ok ' "$d/out")" = 3
+}
+
 it "INV-03：make verify が、すべての検査のターゲットを実行する" verify_runs_every_check
 it "INV-03：CIの設定が make verify を呼ぶ" ci_calls_verify
 it "INV-05：CIが、LinuxとmacOSの両方で検証規約を実行する" ci_on_linux_and_macos
 it "INV-05：CIが、make setup で道具を入れる" ci_setup_before_verify
 it "テストの実行は、テストが作った一時ファイルを残さない" run_leaves_no_temp_files
+it "テストがすべて通ったとき、テストの実行は件数の1行だけを出す" quiet_when_passing
+it "テストが失敗したとき、テストの実行は失敗したテストの名前とログを全文で出し、通ったテストは出さない" failures_in_full
+it "USKN_TEST_VERBOSE=1 かCIでは、テストの実行は通ったテストも1件ずつ出す" verbose_lists_every_case
 finish

@@ -5,6 +5,9 @@ and checks hold the rules it needs, and they win where they differ from this fil
 
 - Before changing a repository, read its `AGENTS.md` and `README.md`.
 - Before saying work is done, run the repository's verify convention (`make verify`) and report its result as it is.
+- In a change to code, once `make verify` passes and before the last commit, run `/code-review medium` once,
+  with new files added (`git add`); fix what it finds, run `make verify` again, and commit the fixes with the rest.
+  If all is committed already, run it before opening the pull or merge request. Skip it for documents only.
 - To plan a change, use `/spec`. The owner approves with `/ok`.
 - For Japanese documents, use the `japanese-writing` skill; for English, `english-writing`.
 - For a merge request on GitLab, use the `gitlab-mr` skill. On GitHub, use the standard commands.

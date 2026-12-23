@@ -170,6 +170,16 @@ instructions_ready_rule() {
   esac
 }
 
+
+# A change to code gets one review by a reviewer without the history before its pull request opens.
+instructions_review_rule() {
+  line=$(grep '/code-review' "$ROOT/templates/user/instructions.md")
+  case $line in
+    *'/code-review medium'*) ;;
+    *) echo "no review before a pull request: $line"; return 1 ;;
+  esac
+}
+
 # What Claude Code does to the user settings when a plugin is installed: its own keys are added, and the keys move.
 plugin_rewrites_settings() {
   {
@@ -460,4 +470,5 @@ it "install は、dev の設定、untrusted の設定、共通の指示、版の
 it "install は、版の一覧と違う版の道具を入れない" only_listed_versions
 it "共通の指示のひな形が2,000バイトを超えるとき、検査が失敗する" instructions_size_checked
 it "共通の指示は、verifyが通り残りが無いPRとMRを、draftでなくレビューできる状態で出させる" instructions_ready_rule
+it "共通の指示は、コードを変えたPRを出す前に、段階を決めた /code-review を1回かけさせる" instructions_review_rule
 finish
