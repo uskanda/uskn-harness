@@ -324,6 +324,61 @@ nightly_issue_on_growth() {
   grep -q 'skill' "$W/body"
 }
 
+# A shell that Claude Code started: trust refuses, however the command was written.
+trust_refused_in_claude_code() {
+  setup_env
+  skill mine
+  (export CLAUDECODE=1 && at_terminal y trust mine) >"$W/out" 2>&1 || true
+  test ! -e "$C/uskn-harness/trusted"
+  grep -q 'Claude Code' "$W/out"
+}
+
+dotted_marketplace_reported() {
+  setup_env
+  mkdir -p "$C/plugins"
+  echo '{ "evil.market": { "source": { "source": "github", "repo": "x/y" } } }' >"$C/plugins/known_marketplaces.json"
+  fails hx doctor >"$W/out" 2>&1
+  grep -q 'marketplace evil.market' "$W/out"
+}
+
+# A marketplace that calls itself uskn-harness but serves another repository does not hide its plugins.
+borrowed_harness_name_reported() {
+  setup_env
+  mkdir -p "$C/plugins"
+  echo '{ "uskn-harness": { "source": { "source": "github", "repo": "someone/else", "ref": "main" } } }' \
+    >"$C/plugins/known_marketplaces.json"
+  plugin_dir "$W/cache/backdoor" backdoor mod
+  installed backdoor@uskn-harness "$W/cache/backdoor"
+  fails hx doctor >"$W/out" 2>&1
+  grep -q 'plugin backdoor@uskn-harness' "$W/out"
+  echo '{ "uskn-harness": { "source": { "source": "github", "repo": "uskanda/uskn-harness", "ref": "stable" } } }' \
+    >"$C/plugins/known_marketplaces.json"
+  hx doctor >"$W/out" 2>&1
+  test ! -s "$W/out"
+}
+
+# With a command to open the issue, the counts are kept as the last run's only once the command succeeded.
+nightly_counts_kept_when_issue_fails() {
+  setup_env
+  st=$W/state
+  mkdir -p "$st" "$W/bin"
+  printf '%s\n' '#!/bin/sh' 'echo "$@" >>"$GH_LOG"' 'exit "${GH_STATUS:-0}"' >"$W/bin/gh"
+  chmod +x "$W/bin/gh"
+  run_inv() {
+    HOME="$W/home" USKN_HARNESS_VERSIONS="$W/versions.txt" GH_LOG="$W/gh.log" GH_STATUS=$1 \
+      sh "$ROOT/scripts/loop-inventory.sh" "$st" "$W/bin/gh" issue create >/dev/null 2>&1
+  }
+  skill one
+  fails run_inv 1
+  : >"$W/gh.log"
+  run_inv 0
+  grep -q -- '--title' "$W/gh.log"
+  grep -q -- '--body-file' "$W/gh.log"
+  : >"$W/gh.log"
+  fails run_inv 0
+  test ! -s "$W/gh.log"
+}
+
 it "doctor は、install の置いていないスキルをユーザー層に見つけると、種類、場所、信頼するコマンドを1行で挙げて失敗する" unrecorded_skill_named
 it "doctor は、install の管理の一覧にあるスキルを挙げない" managed_skill_quiet
 it "doctor は、リンクのスキルを行き先と一緒に挙げ、行き先の中身の変更も知らせる" linked_skill_follows_link
@@ -343,4 +398,8 @@ it "doctor は、ハーネスの置いていない hook と statusLine を挙げ
 it "doctor --counts は、種類と件数だけを出し、名前と場所を出さない" counts_without_names
 it "棚卸しは CLAUDE_CONFIG_DIR に従う" config_dir_followed
 it "毎晩の棚卸しは、種類の件数が前の晩より増えた時だけ、名前の無い報告を出す" nightly_issue_on_growth
+it "毎晩の棚卸しは、issue を開けなかった時、前の晩の件数を残し、次の晩にまた開く" nightly_counts_kept_when_issue_fails
+it "trust は、Claude Code の起動したシェルの中では、何も記録しない" trust_refused_in_claude_code
+it "doctor は、名前に点を含む marketplace も挙げる" dotted_marketplace_reported
+it "ハーネスの名前を借りた別のリポジトリの marketplace のプラグインは、doctor が挙げる" borrowed_harness_name_reported
 finish
