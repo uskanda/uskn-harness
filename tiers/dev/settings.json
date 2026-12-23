@@ -11,6 +11,7 @@
       "Edit(~/.claude/settings.local.json)",
       "Bash(*uskn-harness install*)",
       "Bash(*uskn-harness init*)",
+      "Bash(*uskn-harness trust*)",
       "Bash(*npx *skills add*)",
       "Bash(*npx *skills@* add*)",
       "Bash(*bunx *skills add*)",
