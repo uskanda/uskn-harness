@@ -1,10 +1,10 @@
 {
   "cleanupPeriodDays": 30,
-  "env": {
-    "IMPECCABLE_NO_STALENESS_CHECK": "1"
-  },
   "includeCoAuthoredBy": true,
   "model": "opus[1m]",
+  "modelSettings": {
+    "claude-opus-5-6": { "effortLevel": "medium" }
+  },
   "tui": "fullscreen",
   "theme": "auto",
   "remoteControlAtStartup": true,
