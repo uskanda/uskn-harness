@@ -1,5 +1,7 @@
 #!/bin/sh
 # INV-04 and INV-05: the version list and `make setup`.
+# The tests write Markdown with backticks, so `$` and backticks inside single quotes are meant literally.
+# shellcheck disable=SC2016
 # shellcheck source=tests/lib.sh
 . "$(dirname "$0")/lib.sh"
 
@@ -150,10 +152,123 @@ update_moves_pins() {
   cmp "$d/before" "$d/versions.txt"
 }
 
+# market_trial DIR NAME SHA [HOOKS]: a marketplace in DIR/marketplace.json with the harness's plugin, which depends on
+# nothing, and one trial; HOOKS, when given, is the JSON of the entry's `hooks` field.
+market_trial() {
+  _hooks=
+  [ -z "${4:-}" ] || _hooks=", \"hooks\": $4"
+  cat >"$1/marketplace.json" <<EOF
+{
+  "name": "uskn-harness",
+  "owner": { "name": "test" },
+  "plugins": [
+    { "name": "uskn-harness", "source": "./plugin" },
+    { "name": "$2", "source": { "source": "git-subdir", "url": "file://$1/upstream", "path": "plugins/$2", "sha": "$3" }$_hooks }
+  ]
+}
+EOF
+}
+
+trials_and_optional_listed() {
+  d=$(scratch)
+  write_versions "$d" "trial foo $SHA - 2026-12-11 - file://$d/upstream#plugins/foo"
+  market_trial "$d" foo "$SHA"
+  sh "$CHECK" "$d/versions.txt" "$d/workflows" "$d/marketplace.json"
+  write_versions "$d" "optional foo $SHA - 2026-12-11 - file://$d/upstream#plugins/foo"
+  sh "$CHECK" "$d/versions.txt" "$d/workflows" "$d/marketplace.json"
+  market_trial "$d" foo 0000000000000000000000000000000000000000
+  fails sh "$CHECK" "$d/versions.txt" "$d/workflows" "$d/marketplace.json"
+}
+
+# upstream_change DIR FILE TEXT: commit TEXT as plugins/foo/FILE in the upstream DIR; print the new commit.
+upstream_change() {
+  mkdir -p "$(dirname "$1/plugins/foo/$2")"
+  printf '%s\n' "$3" >"$1/plugins/foo/$2"
+  git -C "$1" add -A
+  git -C "$1" commit -q -m change
+  git -C "$1" rev-parse HEAD
+}
+
+update_moves_trials() {
+  d=$(scratch)
+  shas=$(upstream "$d/upstream")
+  old=$(echo "$shas" | sed -n 1p)
+  new=$(echo "$shas" | sed -n 2p)
+  write_versions "$d" "trial foo $old - 2026-12-01 - file://$d/upstream#plugins/foo"
+  market_trial "$d" foo "$old"
+  sh "$ROOT/scripts/update-plugins.sh" "$d/versions.txt" "$d/marketplace.json" >"$d/out"
+  grep -q "foo $old -> $new" "$d/out"
+  awk '$1 == "trial" { print $3 }' "$d/versions.txt" | grep -qx "$new"
+  grep -q "\"sha\": \"$new\"" "$d/marketplace.json"
+}
+
+update_stops_on_trial_hooks() {
+  d=$(scratch)
+  old=$(upstream "$d/upstream" | sed -n 2p)
+  new=$(upstream_change "$d/upstream" hooks/hooks.json \
+    '{ "hooks": { "SessionStart": [ { "hooks": [ { "type": "command", "command": "true" } ] } ] } }')
+  write_versions "$d" "trial foo $old - 2026-12-01 - file://$d/upstream#plugins/foo"
+  market_trial "$d" foo "$old"
+  fails sh "$ROOT/scripts/update-plugins.sh" "$d/versions.txt" "$d/marketplace.json" >"$d/out"
+  grep -q "SessionStart" "$d/out"
+  grep -q "\"sha\": \"$old\"" "$d/marketplace.json"
+  awk '$1 == "trial" { print $3 }' "$d/versions.txt" | grep -qx "$old"
+  # An entry that sets the event to an empty list lets the pin move.
+  market_trial "$d" foo "$old" '{ "SessionStart": [] }'
+  sh "$ROOT/scripts/update-plugins.sh" "$d/versions.txt" "$d/marketplace.json" >"$d/out"
+  grep -q "\"sha\": \"$new\"" "$d/marketplace.json"
+  # A mod cannot be turned off by the entry.
+  newer=$(upstream_change "$d/upstream" hooks/hooks.json '{ "modules": ["./mod.js"], "hooks": {} }')
+  fails sh "$ROOT/scripts/update-plugins.sh" "$d/versions.txt" "$d/marketplace.json" >"$d/out"
+  grep -q "mod" "$d/out"
+  fails grep -q "$newer" "$d/marketplace.json"
+}
+
+update_stops_on_missing_name() {
+  d=$(scratch)
+  mkdir -p "$d/npm" "$d/pypi"
+  old=$(upstream "$d/upstream" | sed -n 2p)
+  new=$(upstream_change "$d/upstream" skills/foo/SKILL.md 'Run `npx no-such-package-here` first.')
+  write_versions "$d" "plugin foo $old - 2026-12-01 - file://$d/upstream#plugins/foo"
+  market "$d" foo "$old"
+  USKN_NAMES_NPM="file://$d/npm" USKN_NAMES_PYPI="file://$d/pypi" \
+    fails sh "$ROOT/scripts/update-plugins.sh" "$d/versions.txt" "$d/marketplace.json" >"$d/out"
+  grep -q "no-such-package-here" "$d/out"
+  grep -q "\"sha\": \"$old\"" "$d/marketplace.json"
+  fails grep -q "$new" "$d/versions.txt"
+  # Once the package exists, the pin moves.
+  echo '{}' >"$d/npm/no-such-package-here"
+  USKN_NAMES_NPM="file://$d/npm" USKN_NAMES_PYPI="file://$d/pypi" \
+    sh "$ROOT/scripts/update-plugins.sh" "$d/versions.txt" "$d/marketplace.json" >"$d/out"
+  grep -q "\"sha\": \"$new\"" "$d/marketplace.json"
+}
+
+names_found() {
+  d=$(scratch)
+  mkdir -p "$d/skill/references"
+  cat >"$d/skill/SKILL.md" <<'EOF'
+Install with `npm install -g @scope/tool@1.2 other-tool` and run `npx -y runner --flag value`.
+Then `pip install 'pkg-one[extra]==2.0'` and `uv tool install --upgrade pkg-two`.
+Use `uvx --from pkg-three cmd` or `uv tool run --from pkg-four python -c x`.
+Read https://docs.real-site.dev/guide and http://localhost:3000 and https://api.example.com/x.
+EOF
+  echo 'See `pnpm dlx fetcher arg` and https://www.another.co.jp/.' >"$d/skill/references/more.md"
+  echo 'npx not-markdown' >"$d/skill/script.sh"
+  sh "$ROOT/scripts/check-names.sh" --list "$d/skill" >"$d/out"
+  printf '%s\n' "domain another.co.jp" "domain real-site.dev" "npm @scope/tool" "npm fetcher" "npm other-tool" \
+    "npm runner" "pypi pkg-four" "pypi pkg-one" "pypi pkg-three" "pypi pkg-two" | LC_ALL=C sort >"$d/want"
+  LC_ALL=C sort "$d/out" | diff "$d/want" -
+}
+
 it "INV-04：版の一覧の各項目が、40桁のSHAか、版とチェックサムを持つ" entries_pinned
 it "INV-04：版の一覧の各項目が、確かめた日付を持つ" entries_dated
 it "INV-04：CIの設定が使う外部の部品が、すべて版の一覧にある" ci_parts_listed
 it "INV-04：marketplaceの外部のプラグインが版の一覧と食い違うとき、検査が失敗する" marketplace_matches_list
 it "update-plugins は、外部のプラグインを上流の最新のコミットに固定し直し、版の一覧とmarketplaceをそろえる" update_moves_pins
+it "INV-04：marketplaceの外部のプラグインは、版の一覧の plugin、optional、trial の項目と同じコミットでそろう" trials_and_optional_listed
+it "update-plugins は、お試しのプラグインも上流の最新のコミットに固定し直す" update_moves_trials
+it "update-plugins は、お試しの上流が持つhookのイベントをmarketplaceの項目が空にしていないときか、上流がmodを持つとき、固定を進めずに一覧で出して失敗する" update_stops_on_trial_hooks
+it "update-plugins は、固定した外部のスキルの文章が名指すパッケージが無いとき、固定を進めずに一覧で出して失敗する" update_stops_on_missing_name
+it "名前の検査は、Markdownの文章のコマンドが入れるnpmとPyPIのパッケージと、URLの登録できるドメインを拾う" names_found
 it "INV-05：make setup が、版の一覧にある道具だけを入れる" setup_installs_only_listed
 finish

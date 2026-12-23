@@ -155,6 +155,15 @@ git_skills_invocation() {
   done
 }
 
+# The UI skill checks the changed screen files with the pinned detector, and says what each exit status means.
+ui_runs_detector() {
+  skill="$PLUGIN/skills/ui/SKILL.md"
+  grep -q 'impeccable detect' "$skill"
+  grep -q 'IMPECCABLE_NO_UPDATE_CHECK=1' "$skill"
+  for status in 0 1 2; do grep -q "\`$status\`" "$skill" || { echo "exit status $status is not explained"; return 1; }; done
+  grep -q '^user-npm impeccable ' "$VERSIONS"
+}
+
 it "INV-10：プラグインがhookを持たない" no_hooks
 it "プラグインの定義が、Claude Codeの検証のコマンドを通る" validates
 it "marketplaceの定義が、このリポジトリのプラグインを指している" marketplace_points_here
@@ -164,6 +173,7 @@ it "日本語の文章のスキルのtextlintのコマンドは、ユーザー�
 it "GitLabのMRのスキルは、確認点か残りの作業があるときだけ、draftのオプションを付けさせる" gitlab_mr_ready_unless_work_remains
 it "marketplaceは、版の一覧で固定した外部のプラグインを同じコミットで載せ、ハーネスのプラグインはそれに依存する" external_plugins_pinned
 it "別名のスキルは、人だけが呼べ、呼び先のスキルを名指す" aliases_name_their_target
+it "uiのスキルは、変えた画面のファイルに、版を固定したimpeccable detectをかけ、終了コードの意味を書く" ui_runs_detector
 it "ブランチを決める節は、それを持つgitのスキルのどれでも同じ文面である" branch_model_same_everywhere
 it "gitのスキルは、switch-base と sync-base だけをモデルが呼べ、ほかは人だけが呼べる" git_skills_invocation
 finish
