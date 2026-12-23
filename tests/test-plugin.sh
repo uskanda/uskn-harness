@@ -183,6 +183,45 @@ ui_runs_detector() {
   grep -q '^user-npm impeccable ' "$VERSIONS"
 }
 
+# The skill-trigger cases (README「スキルが呼ばれるかの試験」): for spec, tdd, and japanese-writing, three requests
+# that should start the skill and two that should not, each graded only by whether the transcript has the Skill call.
+skill_trigger_cases() {
+  for s in spec tdd japanese-writing; do
+    calls=0
+    skips=0
+    for d in "$PLUGIN"/evals/"$s"-call-*/ "$PLUGIN"/evals/"$s"-skip-*/; do
+      [ -d "$d" ] || continue
+      test -f "$d/prompt.md"
+      # The one grader reads the transcript: no judge model.
+      test "$(find "$d/graders" -type f | wc -l | tr -d ' ')" = 1
+      g=$d/graders/skill.md
+      grep -qx 'type: tool_used' "$g"
+      grep -qx 'tool: Skill' "$g"
+      grep -qF "?$s\"'" "$g"
+      fails grep -q 'type: llm' "$d/prompt.md"
+      grep -q '^max_turns: [0-9]' "$d/prompt.md"
+      # The request is put the way a person would, without the skill's name.
+      sed '1,/^---$/d' "$d/prompt.md" >"$TMPDIR/body"
+      test -s "$TMPDIR/body"
+      fails grep -qi -e "$s" -e 'skill' -e 'スキル' "$TMPDIR/body"
+      case $d in
+        *-call-*)
+          calls=$((calls + 1))
+          fails grep -q '^max: 0' "$g"
+          ;;
+        *)
+          skips=$((skips + 1))
+          grep -qx 'min: 0' "$g"
+          grep -qx 'max: 0' "$g"
+          ;;
+      esac
+    done
+    test "$calls" = 3
+    test "$skips" = 2
+  done
+  test "$(find "$PLUGIN/evals" -name prompt.md | wc -l | tr -d ' ')" = 15
+}
+
 it "INV-10：プラグインがhookを持たない" no_hooks
 it "INV-10：プラグインがmodを持たない" no_mods
 it "プラグインの定義が、Claude Codeの検証のコマンドを通る" validates
@@ -196,4 +235,5 @@ it "別名のスキルは、人だけが呼べ、呼び先のスキルを名指�
 it "uiのスキルは、変えた画面のファイルに、版を固定したimpeccable detectをかけ、終了コードの意味を書く" ui_runs_detector
 it "ブランチを決める節は、それを持つgitのスキルのどれでも同じ文面である" branch_model_same_everywhere
 it "gitのスキルは、switch-base と sync-base だけをモデルが呼べ、ほかは人だけが呼べる" git_skills_invocation
+it "スキルが呼ばれるかの試験は、spec、tdd、japanese-writing ごとに、呼ばれるべき依頼3件と呼ばれてはいけない依頼2件を、会話の記録だけで判定する" skill_trigger_cases
 finish
