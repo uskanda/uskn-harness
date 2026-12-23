@@ -1,7 +1,10 @@
 #!/bin/sh
 # uskn-harness: commands a person runs from a clone of this repository.
-#   install [--dry-run] [--adopt] [--yes]
-#                                   put the user layer's settings, instructions, external skills, and tools in place
+#   install [--dry-run] [--adopt] [--yes] [--host NAME | --no-host]
+#                                   put the user layer's settings, instructions, external skills, and tools in place;
+#                                   the settings of a host (hosts/NAME/settings.json) are layered over the common
+#                                   ones: of NAME, else of the host this machine is named as, if it has settings.
+#                                   --no-host places the common ones alone.
 #   init [--unattended yes|no] [--protected yes|no] [--checks yes|no] [--yes]
 #                                   put the chosen templates and checks in the product repository here
 #                                   Both show what they would write, then ask at a terminal; away from one, they
@@ -9,9 +12,11 @@
 #   doctor                          report what is missing or stale in the user layer and the repository here
 #   untrusted [claude arguments...] start Claude Code in the `untrusted` sandbox tier
 # USKN_HARNESS_VERSIONS names another version list (for tests); the default is the clone's versions.txt.
+# USKN_HARNESS_HOSTS names another folder of host settings, and USKN_HARNESS_NODE another node (both for tests).
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
 list=${USKN_HARNESS_VERSIONS:-$root/versions.txt}
+hosts=${USKN_HARNESS_HOSTS:-$root/hosts}
 claude_dir="$HOME/.claude"
 state="$claude_dir/uskn-harness"
 
@@ -20,7 +25,7 @@ CHECK_FILES="harness-lib.sh check-invariants.sh check-invariant-change.sh check-
 behaviors.sh check-decisions.sh check-plans.sh"
 
 usage() {
-  echo "usage: uskn-harness install [--dry-run] [--adopt] [--yes]" >&2
+  echo "usage: uskn-harness install [--dry-run] [--adopt] [--yes] [--host NAME | --no-host]" >&2
   echo "       uskn-harness init [--unattended yes|no] [--protected yes|no] [--checks yes|no] [--yes]" >&2
   echo "       uskn-harness doctor" >&2
   echo "       uskn-harness untrusted [claude arguments...]" >&2
@@ -55,9 +60,61 @@ put() {
   cp "$1" "$work/stage/$2"
 }
 
-# stage_settings: the files install places that come from this clone.
+# pick_host: set host to the host whose settings are layered: none with --no-host (host_arg `-`), the one named
+# by --host (host_arg), else the one this machine is named as (`hostname -s`), if it has settings.
+pick_host() {
+  host=
+  if [ "$host_arg" = - ]; then
+    return 0
+  elif [ -n "$host_arg" ]; then
+    host=$host_arg
+  else
+    _name=$(hostname -s 2>/dev/null || hostname 2>/dev/null || true)
+    case $_name in
+      "" | .* | *[!A-Za-z0-9._-]*) ;;
+      *) [ -f "$hosts/$_name/settings.json" ] && host=$_name ;;
+    esac
+  fi
+  [ -n "$host" ] || return 0
+  case $host in
+    .* | *[!A-Za-z0-9._-]*)
+      echo "$cmd: the host name $host is not a folder name of hosts/" >&2
+      exit 1
+      ;;
+  esac
+  if [ ! -f "$hosts/$host/settings.json" ]; then
+    echo "$cmd: hosts/$host/settings.json does not exist (pass --no-host for the common settings alone)" >&2
+    exit 1
+  fi
+}
+
+# find_node: print the node that merges settings: the one install put in the user layer, else one on PATH.
+find_node() {
+  if [ -n "${USKN_HARNESS_NODE:-}" ]; then
+    [ -x "$USKN_HARNESS_NODE" ] && echo "$USKN_HARNESS_NODE"
+    return
+  fi
+  if [ -x "$state/tools/bin/node" ]; then
+    echo "$state/tools/bin/node"
+  else
+    command -v node
+  fi
+}
+
+# stage_settings: the files install places that come from this clone, with the host's settings layered over the
+# common ones. Without node, the common ones alone are staged and host_pending says so.
 stage_settings() {
   put "$root/tiers/dev/settings.json" settings.json
+  host_pending=no
+  if [ -n "$host" ]; then
+    if _node=$(find_node); then
+      "$_node" "$root/scripts/merge-settings.js" "$root/tiers/dev/settings.json" "$hosts/$host/settings.json" \
+        "hosts/$host/settings.json" >"$work/stage/settings.json" || exit 1
+    else
+      echo "$cmd: node is missing, so hosts/$host/settings.json was not layered; run uskn-harness install again once node is installed" >&2
+      host_pending=yes
+    fi
+  fi
   put "$root/tiers/untrusted/settings.json" uskn-harness/untrusted/settings.json
   put "$root/templates/user/instructions.md" CLAUDE.md
 }
@@ -199,16 +256,28 @@ linked() {
 }
 
 install() {
-  dry=no adopt=no yes=no
-  for a in "$@"; do
-    case $a in
+  dry=no adopt=no yes=no host_arg=
+  while [ $# -gt 0 ]; do
+    case $1 in
       --dry-run) dry=yes ;;
       --adopt) adopt=yes ;;
       --yes) yes=yes ;;
+      --host)
+        [ $# -ge 2 ] && [ -n "$2" ] && [ "$2" != - ] && [ -z "$host_arg" ] || usage
+        host_arg=$2
+        shift
+        ;;
+      --no-host)
+        [ -z "$host_arg" ] || usage
+        host_arg=-
+        ;;
       *) usage ;;
     esac
+    shift
   done
   new_work
+  pick_host
+  [ -z "$host" ] || echo "host: $host (hosts/$host/settings.json is layered over the common settings)"
   stage_settings
   stage_skills
 
@@ -261,7 +330,7 @@ install() {
   sh "$root/scripts/setup.sh" "$list" "$state/tools" user --dry-run >"$work/tools"
   cat "$work/tools"
   if [ "$dry" = yes ]; then
-    [ "$conflicts" -eq 0 ]
+    [ "$conflicts" -eq 0 ] && [ "$host_pending" = no ]
     return
   fi
   # Nothing to write: the files are in place and the tools are those of the last run.
@@ -311,7 +380,7 @@ install() {
     mkdir -p "$state"
     cp "$work/installed" "$state/installed"
   fi
-  [ "$conflicts" -eq 0 ]
+  [ "$conflicts" -eq 0 ] && [ "$host_pending" = no ]
 }
 
 # ask QUESTION: read yes or no from the person.
@@ -485,7 +554,10 @@ doctor() {
   fi
 
   # The user layer, against what install places now.
+  host_arg=
+  pick_host
   stage_settings
+  [ "$host_pending" = no ] || report "user layer: node is missing, so hosts/$host/settings.json was not compared"
   (cd "$work/stage" && find . -type f | sed 's|^\./||' | sort) | while read -r rel; do
     if [ ! -f "$claude_dir/$rel" ] || ! same_content "$claude_dir/$rel" "$work/stage/$rel" "$rel"; then
       echo "doctor: user layer: ~/.claude/$rel differs from what uskn-harness install places"

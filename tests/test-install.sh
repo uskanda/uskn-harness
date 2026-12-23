@@ -3,6 +3,8 @@
 # Every case runs on an empty HOME and on a version list of its own, so nothing is fetched from the network.
 # shellcheck source=tests/lib.sh
 . "$(dirname "$0")/lib.sh"
+# shellcheck source=tests/json-lib.sh
+. "$(dirname "$0")/json-lib.sh"
 
 H="$ROOT/bin/uskn-harness"
 
@@ -293,6 +295,145 @@ needs_a_person() {
   HOME="$W/home" USKN_HARNESS_VERSIONS="$W/versions.txt" sh "$H" install </dev/null >"$W/out" 2>&1
 }
 
+# host_env: setup_env, a folder of host settings $W/hosts holding the host `mac`, and $W/bin first on PATH.
+host_env() {
+  setup_env
+  mkdir -p "$W/hosts/mac" "$W/bin"
+  cat >"$W/hosts/mac/settings.json" <<'EOF'
+{
+  "permissions": { "defaultMode": "auto", "deny": ["Bash(mac-only *)"] },
+  "sandbox": { "excludedCommands": ["docker"] },
+  "hooks": { "PreToolUse": [{ "matcher": "Bash", "hooks": [{ "type": "command", "command": "/opt/guard.sh" }] }] }
+}
+EOF
+}
+
+# hinstall ARGS...: install with the hosts folder of host_env.
+hinstall() {
+  HOME="$W/home" USKN_HARNESS_VERSIONS="$W/versions.txt" USKN_HARNESS_HOSTS="$W/hosts" PATH="$W/bin:$PATH" \
+    sh "$H" install --yes "$@"
+}
+
+# has_all FILE: FILE holds every value of the dev settings and every value of the host `mac`.
+has_all() {
+  json_paths "$1" | LC_ALL=C sort -u >"$W/have"
+  for s in "$ROOT/tiers/dev/settings.json" "$W/hosts/mac/settings.json"; do
+    json_paths "$s" | LC_ALL=C sort -u >"$W/want"
+    test -z "$(LC_ALL=C comm -23 "$W/want" "$W/have")"
+  done
+}
+
+host_settings_layered() {
+  host_env
+  hinstall --host mac >"$W/out"
+  grep -q '^+++ b/settings.json' "$W/out"
+  grep -q 'mac-only' "$W/out"
+  has_all "$(C settings.json)"
+  # The untrusted tier stays as committed.
+  cmp "$(C uskn-harness/untrusted/settings.json)" "$ROOT/tiers/untrusted/settings.json"
+}
+
+# as_host NAME: `hostname` on $W/bin answers NAME.
+as_host() {
+  printf '#!/bin/sh\necho %s\n' "$1" >"$W/bin/hostname"
+  chmod +x "$W/bin/hostname"
+}
+
+host_flag_wins() {
+  host_env
+  mkdir -p "$W/hosts/other"
+  echo '{ "permissions": { "deny": ["Bash(other-only *)"] } }' >"$W/hosts/other/settings.json"
+  as_host other
+  hinstall --host mac >/dev/null
+  has_all "$(C settings.json)"
+  fails grep -q 'other-only' "$(C settings.json)"
+  # Nothing is remembered: the next run without --host follows the host name.
+  hinstall >/dev/null
+  grep -q 'other-only' "$(C settings.json)"
+}
+
+no_host_flag() {
+  host_env
+  as_host mac
+  hinstall --no-host >"$W/out"
+  cmp "$(C settings.json)" "$ROOT/tiers/dev/settings.json"
+  fails grep -q 'mac-only' "$W/out"
+  fails hinstall --no-host --host mac >/dev/null 2>&1
+}
+
+host_from_hostname() {
+  host_env
+  as_host mac
+  hinstall >/dev/null
+  has_all "$(C settings.json)"
+  # A host without a folder of its own gets the common settings alone.
+  host_env
+  as_host elsewhere
+  hinstall >/dev/null
+  cmp "$(C settings.json)" "$ROOT/tiers/dev/settings.json"
+}
+
+unknown_host_fails() {
+  host_env
+  fails hinstall --host nowhere >"$W/out" 2>&1
+  grep -q nowhere "$W/out"
+  test -z "$(find "$W/home" -mindepth 1 | head -n 1)"
+}
+
+# bad_host NAME JSON: a host NAME whose settings are JSON.
+bad_host() {
+  mkdir -p "$W/hosts/$1"
+  printf '%s\n' "$2" >"$W/hosts/$1/settings.json"
+}
+
+host_may_override() {
+  host_env
+  bad_host loose '{ "sandbox": { "failIfUnavailable": false } }'
+  hinstall --host loose >/dev/null
+  json_has "$(C settings.json)" sandbox.failIfUnavailable false
+  fails json_has "$(C settings.json)" sandbox.failIfUnavailable true
+}
+
+host_may_grant_writes() {
+  host_env
+  bad_host w '{ "sandbox": { "filesystem": { "allowWrite": ["~/.cache"] } }, "permissions": { "additionalDirectories": ["/srv/shared"] } }'
+  hinstall --host w >/dev/null
+  # shellcheck disable=SC2088 # a settings value, meant literally
+  json_has "$(C settings.json)" 'sandbox.filesystem.allowWrite[]' '~/.cache'
+  json_has "$(C settings.json)" 'permissions.additionalDirectories[]' /srv/shared
+}
+
+host_keeps_denies() {
+  host_env
+  bad_host d '{ "permissions": { "deny": [], "allow": ["Bash(*uskn-harness install*)"] } }'
+  hinstall --host d >/dev/null
+  json_values "$ROOT/tiers/dev/settings.json" 'permissions.deny[]' | while IFS= read -r rule; do
+    json_has "$(C settings.json)" 'permissions.deny[]' "$rule"
+  done
+}
+
+host_without_node() {
+  host_env
+  USKN_HARNESS_NODE="$W/no-node" hinstall --host mac >"$W/out" 2>&1 && return 1
+  grep -q 'node' "$W/out"
+  cmp "$(C settings.json)" "$ROOT/tiers/dev/settings.json"
+  # Once node is there, the next run layers the host's settings over what the first one placed.
+  hinstall --host mac >/dev/null
+  has_all "$(C settings.json)"
+}
+
+host_doctor() {
+  host_env
+  as_host mac
+  hinstall >/dev/null
+  grep -v 'mac-only' "$(C settings.json)" >"$W/new"
+  cp "$W/new" "$(C settings.json)"
+  r=$(scratch)
+  (cd "$r" && HOME="$W/home" USKN_HARNESS_VERSIONS="$W/versions.txt" USKN_HARNESS_HOSTS="$W/hosts" \
+    PATH="$W/bin:$PATH" sh "$H" doctor) >"$W/out" 2>&1 || true
+  grep -q 'user layer: ~/.claude/settings.json' "$W/out"
+}
+
 it "INV-11：install --dry-run は、書く予定の差分を出力し、ファイルを1つも変えない" dry_run_writes_nothing
 it "INV-11：install は、書く前に差分を出力する" diff_before_write
 it "INV-11：install は、管理の印が無い既存のファイルを変えず、衝突として知らせる" conflict_left_alone
@@ -304,6 +445,16 @@ it "INV-11：install は、端末でなく --yes も無いとき、差分を出�
 it "install は、プラグインの導入で設定に足されたキーを残し、ハーネスの置くキーが同じなら何も変えない" plugin_keys_survive
 it "install は、ハーネスの置くキーの中に人が足した設定を残し、ハーネスの設定がそろっていれば衝突にしない" person_additions_kept
 it "install は、版の一覧から外れた外部のスキルを、消す前に示してから消す" dropped_skill_removed
+it "install --host は、共通の dev の設定に、その端末の設定を重ねて置く" host_settings_layered
+it "install は、--host で選んだ端末を、ホスト名と同じ名前の端末より優先し、選んだ端末を覚えない" host_flag_wins
+it "install --no-host は、ホスト名と同じ名前の端末の設定があっても、共通の設定だけを置く" no_host_flag
+it "install は、--host が無いとき、ホスト名と同じ名前の端末の設定があれば重ね、無ければ共通の設定だけを置く" host_from_hostname
+it "install --host は、端末の設定が無い名前のとき、何も書かずに失敗する" unknown_host_fails
+it "install は、端末の設定が共通の設定の値を変えるとき、端末の設定の値を置く" host_may_override
+it "INV-08：端末の設定だけは、作業フォルダーの外への書き込みの許可を持て、install はそれを置く" host_may_grant_writes
+it "INV-09：端末の設定を重ねても、共通の設定の deny の規則はすべて残る" host_keeps_denies
+it "install は、node が無いとき、共通の設定だけを置いて失敗し、次の実行で端末の設定を重ねる" host_without_node
+it "doctor は、ホスト名と同じ名前の端末の設定も含めて、ユーザー層の設定を比べる" host_doctor
 it "install を2回続けて実行すると、2回目は何も変えない" second_run_changes_nothing
 it "install は、dev の設定、untrusted の設定、共通の指示、版の一覧にある外部のスキルを置く" places_everything
 it "install は、版の一覧と違う版の道具を入れない" only_listed_versions
