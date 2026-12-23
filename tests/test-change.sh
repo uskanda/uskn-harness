@@ -402,6 +402,74 @@ guarded_covers_test_machinery() {
   )
 }
 
+# fix_follows DIR KIND: the line after the first `finding KIND` line is a `  fix: ` line; print it.
+fix_follows() {
+  _fix=$(awk -v k="finding $2" 'index($0, k) == 1 { getline; print; exit }' "$1.out")
+  case $_fix in
+    '  fix: '?*) printf '%s\n' "$_fix" ;;
+    *) echo "no fix line after finding $2: $_fix" >&2; return 1 ;;
+  esac
+}
+
+# Every finding says what to do next, in a line that can be copied from.
+findings_carry_fixes() {
+  d=$(scratch)/r
+  conf_repo "$d"
+  calc "$d" 2
+  commit "$d" "コードだけを変える" "Test-Exempt: cleanup: 振る舞いを変えない"
+  run_check "$d"
+  fix=$(fix_follows "$d" "bad-exempt")
+  for k in refactor config generated ui-visual removal spike; do
+    case $fix in *"$k"*) ;; *) echo "bad-exempt fix lacks $k: $fix"; exit 1 ;; esac
+  done
+  case $fix in *'Test-Exempt: <kind>: <reason>'*) ;; *) echo "bad-exempt fix lacks the form: $fix"; exit 1 ;; esac
+  fix=$(fix_follows "$d" "no-test")
+  case $fix in *'Test-Exempt: <kind>: <reason>'*) ;; *) echo "no-test fix lacks the trailer: $fix"; exit 1 ;; esac
+  case $fix in *'git commit'*) ;; *) echo "no-test fix lacks the red commit: $fix"; exit 1 ;; esac
+  e=$(scratch)/r
+  conf_repo "$e"
+  rm "$e/tests/test-calc.sh"
+  commit "$e" "テストを消す"
+  run_check "$e"
+  fix=$(fix_follows "$e" "no-test")
+  case $fix in *'Test-Exempt: removal: <reason>'*) ;; *) echo "removal fix lacks the trailer: $fix"; exit 1 ;; esac
+  f=$(scratch)/r
+  conf_repo "$f"
+  printf '%s\n' 'r=$(sh src/calc.sh)' 'echo "結果は $r"' 'test "$r" = 3' >"$f/tests/test-calc.sh"
+  commit "$f" "テストを書く（赤）"
+  calc "$f" 2
+  commit "$f" "実装する"
+  run_check "$f"
+  fix=$(fix_follows "$f" "fails-after")
+  case $fix in *'Test-Amend: <reason>'*) ;; *) echo "fails-after fix lacks Test-Amend: $fix"; exit 1 ;; esac
+  # The fix line sits between the finding and the end of the failing output.
+  awk '/^finding fails-after/ { getline; if ($0 !~ /^  fix: /) exit 1; getline; if ($0 !~ /^  \| /) exit 1; found = 1 } END { exit !found }' "$f.out"
+  g=$(scratch)/r
+  conf_repo "$g"
+  printf '%s\n' 'test "$(sh src/calc.sh)" = 1' >"$g/tests/test-extra.sh"
+  commit "$g" "テストを足す"
+  echo 'echo other' >"$g/src/other.sh"
+  commit "$g" "コードを足す"
+  run_check "$g"
+  fix=$(fix_follows "$g" "passes-before")
+  case $fix in *base*) ;; *) echo "passes-before fix does not name the base tree: $fix"; exit 1 ;; esac
+}
+
+# The guide's table of findings has a row for each kind the check prints, and lists the same exemption kinds.
+guide_matches_findings() {
+  guide="$ROOT/docs/guide.md"
+  kinds=$(sed -n 's/.*finding \([a-z-]*\) ".*/\1/p' "$ROOT/scripts/check-change.sh" | sort -u)
+  test -n "$kinds"
+  for k in $kinds; do
+    grep -q "^| \`$k\` |" "$guide" || { echo "docs/guide.md has no row for $k"; exit 1; }
+  done
+  exempt=$(sed -n 's/^EXEMPT_KINDS="\(.*\)"$/\1/p' "$ROOT/scripts/check-change.sh")
+  test -n "$exempt"
+  for k in $exempt; do
+    grep "^| \`bad-exempt\` |" "$guide" | grep -q "\`$k\`" || { echo "the bad-exempt row lacks $k"; exit 1; }
+  done
+}
+
 it "コードとテストを変え、テストが前の木で失敗して後の木で通るとき、確認は指摘を出さない" caught_change_is_clean
 it "コードを変えてテストを変えていないとき、確認は指摘を出す" code_without_test
 it "足したテストが前の木でも通るとき、確認はそのテストの名前を指摘に出す" added_test_passes_before
@@ -430,4 +498,6 @@ it "test_path のコマンドが失敗したとき、確認はテストを実行
 it "確認は、テストが作った一時ファイルを残さない" leaves_no_temp_files
 it "後の木で失敗したテストの出力の末尾が、指摘に添えられる" failing_output_is_shown
 it "このリポジトリの確認の仕組みのファイルの一覧が、テストの共通部品、テストの実行、CIの定義を含む" guarded_covers_test_machinery
+it "どの指摘の次の行にも、次にする事を写して使える形で書いた fix: の行が出る" findings_carry_fixes
+it "手引きの指摘の表は、確認が出す指摘の種類ごとに行を持ち、Test-Exempt: の種類を同じだけ挙げる" guide_matches_findings
 finish
