@@ -12,7 +12,17 @@
       "Edit(~/.claude/settings.json)",
       "Edit(~/.claude/settings.local.json)",
       "Bash(*uskn-harness install*)",
-      "Bash(*uskn-harness init*)"
+      "Bash(*uskn-harness init*)",
+      "Bash(*npx *skills add*)",
+      "Bash(*npx *skills@* add*)",
+      "Bash(*bunx *skills add*)",
+      "Bash(*bunx *skills@* add*)",
+      "Bash(*pnpm dlx *skills add*)",
+      "Bash(*pnpm dlx *skills@* add*)",
+      "Bash(*yarn dlx *skills add*)",
+      "Bash(*yarn dlx *skills@* add*)",
+      "Bash(*npm exec *skills add*)",
+      "Bash(*npm exec *skills@* add*)"
     ]
   },
   "hooks": {

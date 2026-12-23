@@ -5,7 +5,6 @@
   },
   "includeCoAuthoredBy": true,
   "model": "opus[1m]",
-  "effortLevel": "xhigh",
   "tui": "fullscreen",
   "theme": "auto",
   "remoteControlAtStartup": true,
@@ -17,7 +16,6 @@
       "/tmp"
     ],
     "allow": [
-      "Bash(git *)",
       "Bash(gh auth *)",
       "Bash(gh repo *)",
       "Bash(glab auth *)",
@@ -76,14 +74,16 @@
       "source": { "source": "github", "repo": "cursor/plugins" }
     },
     "uskn-harness": {
-      "source": { "source": "github", "repo": "uskanda/uskn-harness", "ref": "main" }
+      "source": { "source": "github", "repo": "uskanda/uskn-harness", "ref": "stable" }
     }
   },
   "sandbox": {
     "failIfUnavailable": false,
     "allowUnsandboxedCommands": true,
-    "network": {
-      "allowAllUnixSockets": true
+    "credentials": {
+      "files": [
+        { "path": "~/.config/gh/hosts.yml", "mode": "deny" }
+      ]
     },
     "filesystem": {
       "allowWrite": [
