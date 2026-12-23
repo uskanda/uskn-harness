@@ -49,6 +49,8 @@ claude plugin install uskn-harness@uskn-harness
 退避してから置き換えるときは、`--adopt` を付ける。
 
 `uskn-harness doctor` は、ユーザー層と今いるリポジトリを診断する。問題が無ければ何も出力しない。
+ユーザー層に `install` の置いていないスキル、プラグイン、mod、hookがあれば、1件ずつ挙げる。自分で入れた物なら、端末で `uskn-harness trust <名前>` を打って記録する。
+記録は、中身が変わるまで挙げないための物である。同じ利用者の権限で動く悪意のあるコードは、記録も書き換えられる。
 Macでは、`sandbox.failIfUnavailable` を `false` のままにしてあるので、設定の違いの1行が出続ける。これは所有者が決めたことで、害は無い。
 
 ## 製品リポジトリの準備
@@ -277,6 +279,7 @@ pstack は、Cursorの poteto が公開するスキルの集まりである。�
 | 中身 | スキル60とエージェント2（`pstack:poteto-agent`、`pstack:comment-sicko`） |
 | 呼び方 | 名前空間が付く。`/poteto-mode` は `/pstack:poteto-mode` と打つ |
 | 呼べる者 | `setup-pstack` のほかは、すべて人だけ。モデルが自分から使うことは無い |
+| 棚卸し | `doctor` が、固定の無いmarketplaceとプラグインとして挙げる。中身を見てから `uskn-harness trust cursor-plugins pstack@cursor-plugins` で記録すると、上流の更新で中身が変わったときだけ挙げる |
 
 主に使うのは次のスキルである。
 
@@ -356,3 +359,5 @@ Linuxでは、sandboxの中から開発サーバーのポートを開けない�
 | pushが止まる | `make verify` の出力。`--no-verify` は使えない |
 | `make verify` が空の `HOME` で道具を見つけない | `harness.conf` の `test_path` |
 | `doctor` が「hookが有効でない」と出す | そのcloneで `uskn-harness init` を打つか、Claude Codeのセッションを1回始める |
+| `doctor` が自分で入れたスキルやプラグインを挙げる | 中身を見てから、端末で `uskn-harness trust <名前>` |
+| `doctor` が `dev-mod` を挙げる | 要らなければ挙がった場所を消す。残すなら自分の置き場へ写してから消す |

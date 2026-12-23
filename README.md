@@ -352,6 +352,7 @@ Claude Codeのユーザー層の設定は `~/.claude/settings.json` の1つだ�
 - pre-pushのhookが、そのcloneで有効になっていない。
 - ユーザー層の設定が、今の版の `install` が置くものと違う。設定のファイルは、ハーネスの置く値の有無だけを比べる。
 - リポジトリかその上のフォルダーに `CLAUDE.md` か `CLAUDE.local.md` があり、`AGENTS.md` が読まれない。
+- ユーザー層に、`install` の置いていない物があり、信頼の記録にも無い（下の「ユーザー層の棚卸し」）。
 
 `untrusted` は、`untrusted` の段階でClaude Codeを起動する。
 
@@ -371,6 +372,34 @@ Claude Codeのユーザー層の設定は `~/.claude/settings.json` の1つだ�
 - pushした後、`gh` でPRを作る。そのcloneでpre-pushのhookが有効なら、pushの前に `make verify` が通っているので、レビューできる状態で出す。有効でなければ、draftで出す。
 - 外部のスキルを手で変えたときは、取り込まずに知らせる。外部のスキルは、上流のリポジトリで直す。
 - 設定のJSONを扱うため、`install` が入れた `node` を使う。
+
+#### ユーザー層の棚卸し
+
+ユーザー層には、`install` のほかの経路でもスキルやプラグインが入る。偽のスキルが一覧に並んだ例も、置いただけのmodが同意なしに読み込まれた例もある。
+modはClaude Codeの中で動き、Claudeの答えを書き換えられる。そのため、`doctor` はClaudeに尋ねず、Claudeの外から数える。
+
+| 種類 | 置き場 | 挙げる条件 |
+|---|---|---|
+| `skill` | `~/.claude/skills/*`。リンクは行き先も見る | `install` の管理の一覧に無い |
+| `skill-plugin` | `~/.claude/skills/*/.claude-plugin/plugin.json` | 同上。hook、mod、MCP、`bin/` の有無も書く |
+| `dev-mod` | `~/.claude/dev-mods/*/*`（セッションでClaudeが書いたmod） | 残っていれば、いつも挙げる |
+| `command`、`agent`、`rule`、`output-style` | `~/.claude/{commands,agents,rules,output-styles}` の下のファイル | `install` の管理の一覧に無い |
+| `plugin` | `installed_plugins.json`、設定の `enabledPlugins`、`plugins/synced/` | ハーネスのmarketplaceの物でない。hook、mod、MCP、`bin/` の有無も書く |
+| `marketplace` | `known_marketplaces.json`、設定の `extraKnownMarketplaces` | `ref` も `sha` も無い |
+| `hook` | 設定の `hooks` と `statusLine` | ハーネスの置いた設定に無い |
+
+- 置き場は `CLAUDE_CONFIG_DIR` に従う。プラグインの記録は `CLAUDE_CODE_PLUGIN_CACHE_DIR` にも従う。`~/.claude.json` のMCPサーバーは、秘密を含むので数えない。
+- 1件を1行で、種類、名前、場所、理由、信頼するコマンド、消し方と一緒に出す。1件でもあれば、終了コードを0以外にする。
+- `doctor --counts` は、種類と件数だけを出す。名前、場所、コマンドは出さない。
+
+`trust <名前>...` は、自分で入れた物を、中身の指紋ごと `~/.claude/uskn-harness/trusted` に記録する。
+
+- 記録は、種類、名前、中身のsha256、日付だけを持つ。以後の `doctor` は、記録に無い物と、記録の後に中身が変わった物だけを挙げる。
+- 固定の無いmarketplaceは、記録があれば挙げない。そこから入れたプラグインは、上流の更新で中身が変わったときに挙げる。
+- 記録の前に、対象と中身の一覧を示し、端末で人に確かめる。端末でないときは、何も記録しない。
+- `dev-mod` は記録できない。残すなら、自分の置き場へ写してから消す。
+- 配る設定は、エージェントの `uskn-harness trust` を拒否する。
+- 限界がある。同じ利用者の権限で動く悪意のあるコードは、記録も書き換えられる。見つけるのは、置かれただけの物と、気付かない更新までである。
 
 ### 固定する版
 
@@ -455,6 +484,7 @@ Claude Codeの版が上がると、成り立たなくなる項目がありうる
 | 追随 | Claude Codeの版かモデルが、前回の実行と違う | 評価の結果の報告 |
 | 版の更新 | `versions.txt` の確かめた日付が90日より古い | 版を上げる変更と、評価の結果 |
 | 部品の測り直し | モデルが、前回の実行と違う | 部品を1つずつ外した評価の結果と、退役の提案 |
+| 棚卸し | `doctor --counts` の種類の件数が、前回の実行より増えた | 種類と件数だけの報告。名前と場所は書かない |
 
 変更のある提案は、draftのPRで出し、本文に評価の結果を書く。変更の無い報告は、issueで出す。
 所有者がPRのdraftを外すことが承認である。

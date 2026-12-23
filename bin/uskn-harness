@@ -9,7 +9,11 @@
 #                                   put the chosen templates and checks in the product repository here
 #                                   Both show what they would write, then ask at a terminal; away from one, they
 #                                   write only with --yes.
-#   doctor                          report what is missing or stale in the user layer and the repository here
+#   doctor [--counts]               report what is missing or stale in the user layer and the repository here, and
+#                                   what came into the user layer by another way than install and is not trusted;
+#                                   --counts prints only the kinds and counts of the latter
+#   trust NAME...                   record what doctor reports under NAME as trusted, with its content's fingerprint,
+#                                   once a person at a terminal agrees
 #   capture [--dry-run] [--yes] [--host NAME | --no-host]
 #                                   carry what a person changed by hand in the user layer's settings and instructions
 #                                   back into this repository, as a branch cut from main and a pull request; with a
@@ -31,7 +35,8 @@ behaviors.sh check-decisions.sh check-plans.sh"
 usage() {
   echo "usage: uskn-harness install [--dry-run] [--adopt] [--yes] [--host NAME | --no-host]" >&2
   echo "       uskn-harness init [--unattended yes|no] [--protected yes|no] [--checks yes|no] [--yes]" >&2
-  echo "       uskn-harness doctor" >&2
+  echo "       uskn-harness doctor [--counts]" >&2
+  echo "       uskn-harness trust NAME..." >&2
   echo "       uskn-harness capture [--dry-run] [--yes] [--host NAME | --no-host]" >&2
   echo "       uskn-harness untrusted [claude arguments...]" >&2
   exit 2
@@ -509,8 +514,288 @@ EOF
   fi
 }
 
+# sum_stdin: print the sha256 of standard input. sum_files FILE...: print `sha256  FILE` for each FILE.
+sum_stdin() {
+  if command -v sha256sum >/dev/null 2>&1; then sha256sum | cut -d' ' -f1; else shasum -a 256 | cut -d' ' -f1; fi
+}
+
+sum_files() {
+  if command -v sha256sum >/dev/null 2>&1; then sha256sum "$@"; else shasum -a 256 "$@"; fi
+}
+
+# content_files PATH: print the files of PATH by their path relative to it, links followed. The types Claude Code
+# writes beside a mod for its own version are left out, so a new Claude Code does not change a mod's content.
+content_files() {
+  (cd "$1" && find -L . -type f ! -name .DS_Store ! -path './.git/*' ! -path './.claude-plugin/types/*' |
+    sed 's|^\./||' | LC_ALL=C sort)
+}
+
+# tree_sum PATH: the fingerprint of a file, or of a folder's files by their relative paths and contents.
+tree_sum() {
+  if [ -f "$1" ]; then
+    sum_stdin <"$1"
+    return
+  fi
+  content_files "$1" >"$work/tree"
+  if [ -s "$work/tree" ]; then
+    (cd "$1" && tr '\n' '\0' <"$work/tree" | xargs -0 sh -c 'if command -v sha256sum >/dev/null 2>&1; then
+      sha256sum "$@"; else shasum -a 256 "$@"; fi' sum) | sum_stdin
+  else
+    printf '' | sum_stdin
+  fi
+}
+
+# home_path PATH: PATH, written from `~` when it lies in the home folder.
+home_path() {
+  case $1 in
+    "$HOME"/*) printf '~%s\n' "${1#"$HOME"}" ;;
+    *) printf '%s\n' "$1" ;;
+  esac
+}
+
+# plugin_parts DIR: the parts of the plugin in DIR that run code or reach the agent's PATH, comma-separated.
+plugin_parts() {
+  _parts=
+  _hooks="$1/hooks/hooks.json"
+  _manifest="$1/.claude-plugin/plugin.json"
+  # A hooks.json holds command hooks, a hooks module (a mod), or both.
+  if [ -f "$_hooks" ] || { [ -f "$_manifest" ] && grep -q '"hooks"' "$_manifest"; }; then
+    _parts="$_parts, hooks"
+  fi
+  if [ -f "$_hooks" ] && grep -q '"modules"' "$_hooks"; then _parts="$_parts, mod"; fi
+  if [ -f "$1/.mcp.json" ] || { [ -f "$_manifest" ] && grep -q '"mcpServers"' "$_manifest"; }; then
+    _parts="$_parts, mcp"
+  fi
+  if [ -d "$1/bin" ]; then _parts="$_parts, bin"; fi
+  printf '%s\n' "${_parts#, }"
+}
+
+# The trust records (README「ユーザー層の棚卸し」): one line per thing a person trusted, `kind name sha256 date`.
+trusted_file() {
+  echo "$state/trusted"
+}
+
+# inventory: write to $work/inv one line per thing in the user layer that install did not place and that is not
+# pinned by the harness's marketplace: `kind name sha256 where note removal source`, tab-separated. The source is
+# the path whose files make the content, or `-` for a setting. The staged settings ($work/stage) must be in place.
+inventory() {
+  cfg=${CLAUDE_CONFIG_DIR:-$HOME/.claude}
+  plugins_root=${CLAUDE_CODE_PLUGIN_CACHE_DIR:-$cfg/plugins}
+  inv=$work/inv
+  : >"$inv"
+  tab=$(printf '\t')
+  # A tab is white space to `read`, which joins tabs around an empty field, so an empty note is written `-`.
+  item() {
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" "${5:--}" "$6" "$7" >>"$inv"
+  }
+
+  # Skills, and plugins saved in the skills folder; a link is followed to what it leads to.
+  for d in "$cfg"/skills/*; do
+    [ -e "$d" ] || [ -L "$d" ] || continue
+    n=${d##*/}
+    if [ -f "$state/managed" ] && awk -v p="skills/$n/" 'index($0, p) == 1 { f = 1 } END { exit !f }' "$state/managed"; then
+      continue
+    fi
+    where=$(home_path "$d")
+    [ -L "$d" ] && where="$where -> $(readlink "$d")"
+    if [ ! -e "$d" ]; then
+      item skill "$n" - "$where" "the link leads nowhere" "remove $(home_path "$d")" -
+    elif [ -f "$d/.claude-plugin/plugin.json" ]; then
+      parts=$(plugin_parts "$d")
+      item skill-plugin "$n" "$(tree_sum "$d")" "$where" "a plugin${parts:+ with $parts}" "remove $(home_path "$d")" "$d"
+    else
+      item skill "$n" "$(tree_sum "$d")" "$where" "" "remove $(home_path "$d")" "$d"
+    fi
+  done
+
+  # Mods Claude wrote in a session: they load again when that session resumes. Never trusted; only removed.
+  for d in "$cfg"/dev-mods/*/*; do
+    [ -d "$d" ] || continue
+    s=${d%/*}
+    item dev-mod "${s##*/}/${d##*/}" - "$(home_path "$d")" "written by Claude in a session; it loads again when that session resumes" \
+      "remove $(home_path "$d") (copy it elsewhere first to keep it)" -
+  done
+
+  # Commands, agents, rules, and output styles.
+  for k in command:commands agent:agents rule:rules output-style:output-styles; do
+    sub=${k#*:}
+    [ -d "$cfg/$sub" ] || continue
+    content_files "$cfg/$sub" >"$work/loose"
+    while IFS= read -r f; do
+      rel=$sub/$f
+      is_managed "$rel" && continue
+      item "${k%%:*}" "$rel" "$(tree_sum "$cfg/$rel")" "$(home_path "$cfg/$rel")" "" "remove $(home_path "$cfg/$rel")" "$cfg/$rel"
+    done <"$work/loose"
+  done
+
+  # Plugins: installed from a marketplace, turned on in the user settings, or synced from claude.ai. The harness's
+  # marketplace pins its plugins by commit, so they are left out.
+  : >"$work/plugins"
+  if [ -f "$plugins_root/installed_plugins.json" ]; then
+    json_paths "$plugins_root/installed_plugins.json" | awk '
+      index($0, "plugins.") == 1 && (i = index($0, "[].installPath=")) > 0 {
+        id = substr($0, 9, i - 9); if (!(id in seen)) { seen[id] = 1; print id "\t" substr($0, i + 15) "\tinstalled" }
+      }' >>"$work/plugins"
+  fi
+  if [ -f "$cfg/settings.json" ]; then
+    json_paths "$cfg/settings.json" | awk -F '\t' -v known="$work/plugins" '
+      BEGIN { while ((getline l < known) > 0) { split(l, f, "\t"); seen[f[1]] = 1 } }
+      index($0, "enabledPlugins.") == 1 && $0 ~ /=true$/ {
+        id = substr($0, 16, length($0) - 20)
+        if (id ~ /@(skills-dir|synced|inline)$/ || id in seen) next
+        seen[id] = 1; print id "\t-\tenabled"
+      }' >>"$work/plugins"
+  fi
+  for d in "$cfg"/plugins/synced/*; do
+    [ -d "$d" ] && printf '%s@synced\t%s\tsynced\n' "${d##*/}" "$d" >>"$work/plugins"
+  done
+  while IFS=$tab read -r id dir how; do
+    case $id in *@uskn-harness) continue ;; esac
+    case $how in
+      synced) removal="claude plugin disable $id, or turn it off on claude.ai" ;;
+      enabled) removal="claude plugin disable $id" ;;
+      *) removal="claude plugin uninstall $id" ;;
+    esac
+    if [ "$dir" != - ] && [ -d "$dir" ]; then
+      parts=$(plugin_parts "$dir")
+      item plugin "$id" "$(tree_sum "$dir")" "$(home_path "$dir")" "${parts:+with $parts}" "$removal" "$dir"
+    else
+      item plugin "$id" "$(printf '%s' "$id" | sum_stdin)" "-" "turned on, not on disk yet" "$removal" -
+    fi
+  done <"$work/plugins"
+
+  # Marketplaces whose source names neither a ref nor a sha: what they serve moves with their default branch.
+  {
+    if [ -f "$plugins_root/known_marketplaces.json" ]; then json_paths "$plugins_root/known_marketplaces.json"; fi
+    if [ -f "$cfg/settings.json" ]; then json_paths "$cfg/settings.json" | sed -n 's/^extraKnownMarketplaces\.//p'; fi
+  } | awk '{ i = index($0, "."); r = substr($0, i + 1); if (i > 1 && r ~ /^source\./) print substr($0, 1, i - 1) "\t" r }' |
+    LC_ALL=C sort -u >"$work/markets"
+  cut -f 1 "$work/markets" | uniq | while IFS= read -r n; do
+    awk -F '\t' -v n="$n" '$1 == n { print $2 }' "$work/markets" >"$work/market"
+    grep -Eq '^source\.(ref|sha)=.' "$work/market" && continue
+    item marketplace "$n" "$(sum_stdin <"$work/market")" "$(home_path "$plugins_root/known_marketplaces.json")" \
+      "no ref or sha: it follows its default branch" "claude plugin marketplace remove $n" -
+  done
+
+  # Hooks and the status line in the user settings that the harness does not place.
+  : >"$work/hooks"
+  if [ -f "$cfg/settings.json" ]; then
+    json_paths "$work/stage/settings.json" | grep -e '^hooks\.' -e '^statusLine' | LC_ALL=C sort -u >"$work/placed" || true
+    json_paths "$cfg/settings.json" | grep -e '^hooks\.' -e '^statusLine' | LC_ALL=C sort -u |
+      LC_ALL=C comm -23 - "$work/placed" | awk '
+        { g = $0; if (index(g, "hooks.") == 1) { g = substr(g, 7); sub(/[.[=].*$/, "", g); g = "hooks." g } else g = "statusLine"
+          print g "\t" $0 }' >"$work/hooks"
+  fi
+  cut -f 1 "$work/hooks" | LC_ALL=C sort -u | while IFS= read -r n; do
+    item hook "$n" "$(awk -F '\t' -v n="$n" '$1 == n { print $2 }' "$work/hooks" | sum_stdin)" \
+      "$(home_path "$cfg/settings.json")" "" "remove $n from $(home_path "$cfg/settings.json")" -
+  done
+}
+
+# findings: print the things of $work/inv to report, with a last field: `new` (not trusted), `changed` (its
+# content is not the trusted one), or `left` (a dev-mod).
+findings() {
+  _trusted=$(trusted_file)
+  while IFS=$tab read -r kind name sum where note removal src; do
+    if [ "$kind" = dev-mod ]; then
+      reason=left
+    else
+      rec=
+      [ -f "$_trusted" ] && rec=$(awk -F '\t' -v k="$kind" -v n="$name" '$1 == k && $2 == n { s = $3 } END { print s }' "$_trusted")
+      [ -n "$rec" ] && [ "$rec" = "$sum" ] && continue
+      reason=new
+      [ -n "$rec" ] && reason=changed
+    fi
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$kind" "$name" "$sum" "$where" "$note" "$removal" "$src" "$reason"
+  done <"$work/inv"
+}
+
+# user_layer_inventory: stage the settings install places, then take the inventory and write the findings to
+# $work/found.
+user_layer_inventory() {
+  [ -f "$work/stage/settings.json" ] || {
+    host_arg=
+    pick_host
+    stage_settings
+  }
+  inventory
+  findings >"$work/found"
+}
+
+# trust NAME...: record what doctor reports under each NAME, with its content's fingerprint, once a person at a
+# terminal agrees. The settings the harness ships deny an agent this command.
+trust() {
+  [ $# -ge 1 ] || usage
+  new_work
+  user_layer_inventory
+  : >"$work/pick"
+  missing=no
+  for name in "$@"; do
+    awk -F '\t' -v n="$name" '$2 == n && $1 != "dev-mod"' "$work/found" >"$work/one"
+    if [ ! -s "$work/one" ]; then
+      echo "trust: $name is not among what doctor reports to trust (a dev-mod is never trusted: remove it, or copy it elsewhere)" >&2
+      missing=yes
+    fi
+    cat "$work/one" >>"$work/pick"
+  done
+  [ "$missing" = no ] || exit 1
+  while IFS=$tab read -r kind name sum where note removal src reason; do
+    [ "$note" != - ] || note=
+    echo "trust: $kind $name at $where${note:+ ($note)}"
+    echo "  sha256 $sum"
+    if [ "$src" != - ] && [ -d "$src" ]; then
+      content_files "$src" >"$work/list"
+      sed -n '1,40s/^/  /p' "$work/list"
+      _count=$(wc -l <"$work/list" | tr -d ' ')
+      [ "$_count" -le 40 ] || echo "  ... and $((_count - 40)) more files"
+    elif [ "$src" != - ]; then
+      echo "  $(home_path "$src")"
+    elif [ "$kind" = hook ]; then
+      awk -F '\t' -v n="$name" '$1 == n { print "  " $2 }' "$work/hooks"
+    elif [ "$kind" = marketplace ]; then
+      awk -F '\t' -v n="$name" '$1 == n { print "  " $2 }' "$work/markets"
+    fi
+  done <"$work/pick"
+  if [ ! -t 0 ]; then
+    echo "trust: not at a terminal, so nothing was recorded; run it yourself at a terminal" >&2
+    exit 1
+  fi
+  printf 'trust: record these as trusted? [y/N] ' >&2
+  read -r _answer || _answer=
+  case $_answer in
+    y | Y | yes) ;;
+    *)
+      echo "trust: nothing recorded" >&2
+      exit 1
+      ;;
+  esac
+  _trusted=$(trusted_file)
+  mkdir -p "$state"
+  _today=$(date +%Y-%m-%d)
+  {
+    if [ -f "$_trusted" ]; then
+      awk -F '\t' 'NR == FNR { drop[$1 "\t" $2] = 1; next } !(($1 "\t" $2) in drop)' "$work/pick" "$_trusted"
+    fi
+    awk -F '\t' -v d="$_today" '{ printf "%s\t%s\t%s\t%s\n", $1, $2, $3, d }' "$work/pick"
+  } >"$work/trusted"
+  cp "$work/trusted" "$_trusted"
+  echo "trust: recorded in $(home_path "$_trusted")"
+}
+
 doctor() {
-  [ $# -eq 0 ] || usage
+  counts=no
+  case $#:${1:-} in
+    0:) ;;
+    1:--counts) counts=yes ;;
+    *) usage ;;
+  esac
+  # The kinds and counts alone, for a report anyone may read: no names, places, or commands.
+  if [ "$counts" = yes ]; then
+    new_work
+    user_layer_inventory
+    cut -f 1 "$work/found" | LC_ALL=C sort | uniq -c | awk '{ print $2, $1 }'
+    return 0
+  fi
   status=0
   report() {
     echo "doctor: $1"
@@ -582,6 +867,22 @@ doctor() {
   if [ "$(cat "$work/pinned")" != "$(cat "$state/installed" 2>/dev/null || true)" ]; then
     report "user layer: the installed skills or tools differ from versions.txt (run uskn-harness install)"
   fi
+
+  # What came into the user layer by another way than install, counted from outside Claude.
+  user_layer_inventory
+  while IFS=$tab read -r kind name sum where note removal src reason; do
+    [ "$note" != - ] || note=
+    case $reason in
+      new) why="not placed by uskn-harness install and not trusted" ;;
+      changed) why="its content changed since it was trusted" ;;
+      *) why="left by a session" ;;
+    esac
+    if [ "$kind" = dev-mod ]; then
+      report "user layer: $kind $name at $where: $why ($note); remove it: $removal"
+    else
+      report "user layer: $kind $name at $where: $why${note:+ ($note)}; trust it: uskn-harness trust $name; or remove it: $removal"
+    fi
+  done <"$work/found"
   return "$status"
 }
 
@@ -848,6 +1149,7 @@ case $cmd in
   install) install "$@" ;;
   init) init "$@" ;;
   doctor) doctor "$@" ;;
+  trust) trust "$@" ;;
   untrusted) untrusted "$@" ;;
   capture) capture "$@" ;;
   *) usage ;;

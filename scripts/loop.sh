@@ -273,6 +273,8 @@ run() {
   fi
   cleanup="$state/loop/lock"
   trap 'rm -rf $cleanup' EXIT INT TERM
+  # The user layer's inventory, by kind and count alone, as an issue when a kind grew (README「ユーザー層の棚卸し」).
+  if sh "$here/loop-inventory.sh" "$state/loop" >"$state/loop/inventory.md"; then issue "棚卸し：ユーザー層に記録に無い物が増えた" "$state/loop/inventory.md" || say "the inventory issue could not be opened"; fi
 
   git -C "$root" fetch -q origin main stable
   if [ -z "${USKN_EVAL_TASKS:-}" ]; then
