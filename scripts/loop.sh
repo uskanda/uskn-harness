@@ -10,6 +10,7 @@
 #        loop.sh stale [VERSIONS]        print the entries of the version list checked more than 90 days ago
 #        loop.sh old-assumptions VERSION [FILE]   print the assumptions checked on an older Claude Code
 #        loop.sh remeasure COMMIT        print the results of leaving each part out, and the retirement proposals
+#        loop.sh audits COMMIT           print the results of the two audits on COMMIT
 #   USKN_LOOP_GH     the GitHub CLI (default: gh)
 #   USKN_LOOP_REPO   owner/name on GitHub (default: read from the remote origin)
 #   USKN_EVAL_REPO   where the eval tasks are cloned from (default: origin's address with -evals added)
@@ -28,7 +29,7 @@ today=${USKN_LOOP_TODAY:-$(date -u +%Y-%m-%d)}
 STALE_DAYS=90
 
 usage() {
-  sed -n '7,12p' "$0" | sed 's/^# //' >&2
+  sed -n '7,13p' "$0" | sed 's/^# //' >&2
   exit 2
 }
 
@@ -198,7 +199,84 @@ probe_model() {
   rm -rf "$tmp"
 }
 
-# follow STABLE OLD-KEY: the report for a new Claude Code version or model.
+# json_result FILE: print the `result` string of the last line of JSON an agent start printed, unescaped.
+json_result() {
+  grep '^{' "$1" | tail -n 1 | LC_ALL=C awk '
+    {
+      if (!match($0, /"result" *: *"/)) exit
+      s = substr($0, RSTART + RLENGTH); out = ""
+      for (i = 1; i <= length(s); i++) {
+        c = substr(s, i, 1)
+        if (c == "\"") break
+        if (c == "\\") {
+          i++; c = substr(s, i, 1)
+          if (c == "n") c = "\n"; else if (c == "t") c = "\t"; else if (c == "r") c = ""
+          else if (c == "u") { c = "\\u"; }
+        }
+        out = out c
+      }
+      printf "%s\n", out
+    }
+  '
+}
+
+# audits STABLE: run the two audits of Claude Code on a working tree of STABLE, and print the report's section.
+# They propose changes and apply none (INV-12): their starts have no tool that writes (no edits, no Bash), and the
+# working tree is thrown away.
+# The issue is public, so the starts read no auto memory, the reads outside the working tree stay blocked
+# (scripts/loop-agent.sh), and a result that names the person's home folder is left out.
+audits() {
+  atmp=$(mktemp -d "${TMPDIR:-/tmp}/uskn-audits.XXXXXX")
+  wt=$atmp/tree
+  echo
+  echo "## 2つの監査"
+  echo
+  if ! git -C "$root" worktree add -q --detach "$wt" "$1" 2>"$atmp/err"; then
+    echo "\`stable\` の作業ツリーを作れず、監査は動かなかった：$(tail -n 1 "$atmp/err")"
+    rm -rf "$atmp"
+    return 0
+  fi
+  wt_abs=$(cd "$wt" && pwd)
+  echo '{ "autoMemoryEnabled": false }' >"$atmp/settings.json"
+  echo "モデルが変わった夜だけ動く。直す差分は当てず、提案として載せる。"
+  for audit in "/doctor prompt-audit ." "/claude-api harness-audit scripts"; do
+    echo "$audit" >"$atmp/prompt"
+    sh "$here/loop-agent.sh" "$wt" "$atmp/prompt" --disallowedTools Edit,Write,NotebookEdit,Bash \
+      --settings "$atmp/settings.json" >"$atmp/out" 2>&1 || true
+    json_result "$atmp/out" | sed "s|$wt_abs|.|g; s|$wt|.|g" | head -c 20000 >"$atmp/result"
+    echo
+    echo "### \`$audit\`"
+    echo
+    if grep -q '"api_error_status" *: *[0-9]' "$atmp/out"; then
+      echo "APIの誤りで終わり、測れなかった。"
+    elif [ ! -s "$atmp/result" ]; then
+      echo "結果が無かった。"
+    elif { [ -n "${HOME:-}" ] && grep -qF "$HOME" "$atmp/result"; } || grep -q -e '/Users/' -e '[~]/' "$atmp/result"; then
+      echo "結果が個人のフォルダーを指すので、本文を載せない（$(wc -l <"$atmp/result" | tr -d ' ')行）。手で打って読む。"
+    else
+      cat "$atmp/result"
+    fi
+  done
+  git -C "$root" worktree remove --force "$wt"
+  rm -rf "$atmp"
+}
+
+# trigger_section STABLE: the report's section of whether the skills are started (scripts/skill-trigger.sh).
+trigger_section() {
+  echo
+  echo "## スキルが呼ばれるかの試験"
+  echo
+  echo "依頼ごとに1回、会話の記録にスキルの呼び出しがあるかだけを見た。"
+  echo
+  sh "$here/skill-trigger.sh" "$1" || true
+}
+
+# descriptions COMMIT: print a checksum of the descriptions of the commit's skills.
+descriptions() {
+  git -C "$root" grep -h '^description:' "$1" -- 'plugin/skills/*/SKILL.md' 2>/dev/null | cksum
+}
+
+# follow STABLE OLD-KEY [audit]: the report for a new Claude Code version or model; with `audit`, the audits too.
 follow() {
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/uskn-follow.XXXXXX")
   sh "$here/eval.sh" score "$1" 1 >"$tmp/c"
@@ -229,6 +307,7 @@ follow() {
     git -C "$root" show "$1:docs/assumptions.md" >"$tmp/assumptions"
     old_assumptions "$version" "$tmp/assumptions" >"$tmp/old"
     if [ -s "$tmp/old" ]; then cat "$tmp/old"; else echo "無い。"; fi
+    if [ "${3:-}" = audit ]; then audits "$1"; fi
   } >"$tmp/body"
   issue "追随：Claude Code ${version}、モデル $model" "$tmp/body"
   rm -rf "$tmp"
@@ -362,15 +441,34 @@ run() {
   fi
 
   if [ -n "$prev_version" ] && { [ "$version" != "$prev_version" ] || [ "$model" != "$prev_model" ]; }; then
-    follow "$stable" "$prev_version-$prev_model"
+    if [ "$model" != "$prev_model" ]; then
+      follow "$stable" "$prev_version-$prev_model" audit
+    else
+      follow "$stable" "$prev_version-$prev_model"
+    fi
   fi
 
+  # The skill-trigger cases run on the night of a new model, and when the skills' descriptions on stable changed.
+  has_cases=no
+  if git -C "$root" cat-file -e "$stable:plugin/evals" 2>/dev/null; then has_cases=yes; fi
+  described=$(descriptions "$stable")
+  prev_described=$(cat "$state/loop/skill-descriptions" 2>/dev/null || true)
+  body=$(mktemp "${TMPDIR:-/tmp}/uskn-loop-body.XXXXXX")
+  cleanup="$cleanup $body"
   if [ -n "$prev_model" ] && [ "$model" != "$prev_model" ]; then
-    body=$(mktemp "${TMPDIR:-/tmp}/uskn-remeasure-body.XXXXXX")
-    cleanup="$cleanup $body"
-    remeasure "$stable" >"$body"
+    {
+      remeasure "$stable"
+      if [ "$has_cases" = yes ]; then trigger_section "$stable"; fi
+    } >"$body"
     issue "部品の測り直し：モデル $model" "$body"
+  elif [ "$has_cases" = yes ] && [ -n "$prev_described" ] && [ "$described" != "$prev_described" ]; then
+    {
+      echo "\`stable\`（\`$stable\`）のスキルの説明文が、前回の実行と違う。"
+      trigger_section "$stable"
+    } >"$body"
+    issue "スキルが呼ばれるかの試験：説明文が変わった" "$body"
   fi
+  echo "$described" >"$state/loop/skill-descriptions"
 
   versions "$main" "$stable"
   sh "$here/trials.sh" notify "$main" || say "could not report the trials past their deadline"
@@ -389,5 +487,6 @@ case $cmd in
   stale) stale "$@" ;;
   old-assumptions) [ $# -ge 1 ] || usage; old_assumptions "$@" ;;
   remeasure) [ $# -eq 1 ] || usage; remeasure "$@" ;;
+  audits) [ $# -eq 1 ] || usage; audits "$@" ;;
   *) usage ;;
 esac

@@ -376,6 +376,7 @@ Linuxでは、sandboxの中から開発サーバーのポートを開けない�
 - スキルの効果は、評価の課題（非公開の `uskn-harness-evals`）で測る。手で比べるときは `sh scripts/eval.sh compare <コミット> <基準>` を使う。
 - 評価のエージェントのeffortは `medium` である。ほかのeffortと比べたいときは、`USKN_LOOP_EFFORT=xhigh` を付けて回す。記録は鍵 `-effort-xhigh` で別に残る。
 - 評価の課題が触れない部品（センサーが `test:` だけの部品）は、テストで確かめる。部品の測り直しでは外して測らない。
+- スキルの説明文を変えたら、`sh scripts/skill-trigger.sh HEAD` で、普段の言い方の依頼でスキルが呼ばれるかを確かめる。15件でおよそ15起動を使う。
 
 毎晩04:00に、Macで改善のループ（`sh scripts/loop.sh run`）が動く。
 ループは main の新しいコミットを評価し、合格すれば `stable` を進める。利用者の端末は `stable` を追うので、合格するまで新しい部品は届かない。
