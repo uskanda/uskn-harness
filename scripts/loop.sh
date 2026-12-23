@@ -99,47 +99,89 @@ old_assumptions() {
   ' "${2:-$root/docs/assumptions.md}"
 }
 
-# ledger COMMIT: print `part<TAB>owner-mark` for each row of the commit's parts ledger.
+# ledger COMMIT: print `part<TAB>sensor<TAB>owner-mark` for each row of the commit's parts ledger.
 ledger() {
   git -C "$root" show "$1:docs/parts.md" | LC_ALL=C awk -F '|' '
     function trim(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
-    /^\| *`/ { part = trim($2); gsub(/`/, "", part); printf "%s\t%s\n", part, trim($6) }
+    /^\| *`/ { part = trim($2); gsub(/`/, "", part); sensor = trim($4); gsub(/`/, "", sensor)
+      printf "%s\t%s\t%s\n", part, sensor, trim($6) }
   '
 }
 
+# left_out COMMIT PART: print the results of leaving PART out against the base sets in $tmp, as
+# `detail<TAB>verdict<TAB>cost`, for a row of the re-measurement's tables.
+left_out() {
+  sh "$here/eval.sh" score "$1" 1 "$2" >"$tmp/c"
+  sh "$here/eval.sh" table "$tmp/b1" "$tmp/b2" "$tmp/c" >"$tmp/table"
+  detail=$(awk '{ printf "%s%s %s/3→%s/3", sep, $1, $2, $4; sep = "、" }' "$tmp/table")
+  verdict=差なし
+  if grep -q ' 改善$' "$tmp/table"; then verdict=改善; fi
+  if grep -q ' 悪化$' "$tmp/table"; then verdict=悪化; fi
+  cost=$(sh "$here/eval.sh" costs "$1" "$1" "$2" | LC_ALL=C awk -F '\t' '$1 == "合計" { printf "費用 %s、時間 %s", $5, $9 }')
+  printf '%s\t%s\t%s\n' "$detail" "$verdict" "${cost:-費用の記録が無い}"
+}
+
+# remeasure COMMIT: leave out, one at a time, each part an eval task touches (its sensor is `eval:`), and the
+# whole plugin once as the control. A part sensed by a test only is listed apart and not run: leaving it out
+# could show no difference, which says nothing of whether it is needed.
 remeasure() {
   commit=$(git -C "$root" rev-parse --verify --quiet "$1^{commit}") || { say "$1 is not a commit"; return 1; }
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/uskn-remeasure.XXXXXX")
   sh "$here/eval.sh" score "$commit" 1 >"$tmp/b1"
   sh "$here/eval.sh" score "$commit" 2 >"$tmp/b2"
   : >"$tmp/proposals"
+  : >"$tmp/unmeasurable"
+  tab=$(printf '\t')
   echo "## 部品の測り直し"
   echo
   echo "- 対象：\`$commit\`"
-  echo "- 部品を1つずつ外し、課題ごとに3回実行した。外さない2回の実行の差が、ぶれの幅である。"
+  echo "- 評価の課題が触れる部品（センサーが \`eval:\` の部品）を1つずつ外し、課題ごとに3回実行した。外さない2回の実行の差が、ぶれの幅である。"
+  echo "- 費用と時間は、外さない2回との比べである。判定は合否を変えない。"
   echo
-  echo "| 部品 | 外した結果（外す前→外した後） | 判定 | 所有者の指定 |"
-  echo "|---|---|---|---|"
+  echo "| 部品 | 外した結果（外す前→外した後） | 判定 | 費用と時間 | 所有者の指定 |"
+  echo "|---|---|---|---|---|"
   ledger "$commit" >"$tmp/ledger"
-  tab=$(printf '\t')
-  while IFS=$tab read -r part kept; do
+  while IFS=$tab read -r part sensor kept; do
+    case $sensor in
+      *eval:*) ;;
+      *)
+        echo "- \`$part\`：$sensor" >>"$tmp/unmeasurable"
+        continue
+        ;;
+    esac
     # A part that is not a path of the commit, such as a command, cannot be left out.
     if ! git -C "$root" cat-file -e "$commit:$part" 2>/dev/null; then
-      echo "| \`$part\` | 外せない | 対象外 | $kept |"
+      echo "| \`$part\` | 外せない | 対象外 | - | $kept |"
       continue
     fi
-    sh "$here/eval.sh" score "$commit" 1 "$part" >"$tmp/c"
-    sh "$here/eval.sh" table "$tmp/b1" "$tmp/b2" "$tmp/c" >"$tmp/table"
-    detail=$(awk '{ printf "%s%s %s/3→%s/3", sep, $1, $2, $4; sep = "、" }' "$tmp/table")
-    verdict=差なし
-    if grep -q ' 改善$' "$tmp/table"; then verdict=改善; fi
-    if grep -q ' 悪化$' "$tmp/table"; then verdict=悪化; fi
-    echo "| \`$part\` | $detail | $verdict | $kept |"
+    IFS=$tab read -r detail verdict cost <<EOF
+$(left_out "$commit" "$part")
+EOF
+    echo "| \`$part\` | $detail | $verdict | $cost | $kept |"
     # The owner's mark keeps a part out of the proposals; it is measured all the same.
     if [ "$verdict" != 悪化 ] && [ -z "$kept" ]; then
       echo "- \`$part\`：外しても、どの課題にもぶれの幅を超える悪化が無い" >>"$tmp/proposals"
     fi
   done <"$tmp/ledger"
+  if git -C "$root" cat-file -e "$commit:plugin" 2>/dev/null; then
+    IFS=$tab read -r detail verdict cost <<EOF
+$(left_out "$commit" plugin)
+EOF
+    echo
+    echo "## 対照"
+    echo
+    echo "プラグインを丸ごと外した組である。部品の差を読む目安で、退役の提案には出さない。"
+    echo
+    echo "| 組 | 外した結果（外す前→外した後） | 判定 | 費用と時間 |"
+    echo "|---|---|---|---|"
+    echo "| プラグインなし（\`plugin\`） | $detail | $verdict | $cost |"
+  fi
+  echo
+  echo "## 測れない部品（テストで確かめる物）"
+  echo
+  echo "センサーがテストだけで、評価の課題が触れない部品である。外して測らず、退役の提案にも出さない。"
+  echo
+  if [ -s "$tmp/unmeasurable" ]; then cat "$tmp/unmeasurable"; else echo "無い。"; fi
   echo
   echo "## 退役の提案"
   echo
