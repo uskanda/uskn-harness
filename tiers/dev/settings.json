@@ -20,5 +20,15 @@
     "network": {
       "allowLocalBinding": true
     }
+  },
+  "autoMode": {
+    "environment": [
+      "$defaults",
+      "Source control: gl.uskan.dev (self-hosted GitLab) and github.com/uskanda are the user's own; all repos under them are trusted"
+    ],
+    "allow": [
+      "$defaults",
+      "Pushing commits to non-default feature branches and opening or updating merge/pull requests in the user's own repos on gl.uskan.dev and github.com/uskanda is routine. This does not cover force-push, pushing to main, merging, or deploying"
+    ]
   }
 }
