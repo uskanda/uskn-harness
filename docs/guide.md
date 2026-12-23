@@ -341,7 +341,7 @@ Claude Codeが第三者のmarketplaceに `claude-` で始まる名前を許さ�
 | `hyperframes` | HTMLから動画を作る（字幕、ナレーション、スライド） | `claude plugin install hyperframes@uskn-harness --scope local`。書き出しにFFmpegとChrome、CLIはnpmの `hyperframes` | 既定で利用状況を送る。`HYPERFRAMES_NO_TELEMETRY=1` を環境に置いてから使う |
 | `archify` | 構成図、流れ図、シーケンス図を1枚のHTMLに描く | `claude plugin install archify@uskn-harness --scope local`。Node | 更新の通知のため、決まったURLを読む（送信はしないと上流は書く）。スキルは約29MB |
 | `graphify` | フォルダーを知識のグラフにして、関係を引く | 先に `uv tool install graphifyy==0.9.126` で版を決めて入れてから、`claude plugin install graphify@uskn-harness --scope local` | スキルは見つからないと版を決めずに `graphifyy` を入れようとするので、必ず先に入れる。上流のhookとMCPは載せていない |
-| `understand-anything` | 初めて読むリポジトリの案内、図、ツアーを作る | `claude plugin install understand-anything@uskn-harness --scope local`。Node と pnpm（初回に `pnpm install` とビルドをする） | hook 3つは外してある（`claude plugin details` の表示には名前が残る）。更新の確認は `UA_NO_UPDATE_CHECK=1` で止まる |
+| `understand-anything` | 初めて読むリポジトリの案内、図、ツアーを作る | `claude plugin install understand-anything@uskn-harness --scope local`。Node と pnpm（初回に `pnpm install` とビルドをする） | hook 3つは外してある（`claude plugin details` の表示には名前が残る）。外した状態での動作は未確認なので、初めて使う時に、主なスキルが最後まで動くことと、`claude --debug hooks` でhookが走らないことを確かめる。更新の確認は `UA_NO_UPDATE_CHECK=1` で止まる |
 | `rederive` | エージェントの書いたコードの設計を、問われて自分で組み立て直す | `claude plugin install rederive@uskn-harness --scope local`。git、bash、python3 | hookも送信も無い |
 
 固定は、ほかの外部のプラグインと同じく `make update-plugins` で進める。上流が新しいhookのイベントかmodを足したとき、名指すパッケージやドメインが実在しないときは、固定は進まない。
