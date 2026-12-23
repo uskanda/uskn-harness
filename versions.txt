@@ -7,6 +7,10 @@
 # plugin: an external plugin the marketplace lists as a dependency of the harness's plugin; ref is the 40-character
 #   commit SHA, also written in .claude-plugin/marketplace.json, url is the repository and, after #, the plugin's
 #   folder. `make update-plugins` moves it to the latest commit.
+# optional: an external plugin the marketplace lists for a person to install by hand when it is needed; pinned as a
+#   plugin is.
+# trial: an external plugin on trial (README「お試しの部品」); pinned as a plugin is, installed by hand, its hooks
+#   turned off in its marketplace entry, and its deadline in its row of docs/parts.md.
 # user-tool and user-npm are also installed into the user layer by `uskn-harness install`, as skills are.
 # checked: the date the entry was last checked (YYYY-MM-DD).
 action actions/checkout 3d3c42e5aac5ba805825da76410c181273ba90b1 - 2026-12-11 - -
@@ -19,6 +23,13 @@ user-tool node 26.15.0 9e5b85bcf94d014fa1790a3215f9d72974ad5832fa9f9b9459fa01d41
 user-tool node 26.15.0 6de622de10ad1bd66a25d6d5d9cef09aafc9b9985a79e83dfa0d52f0c93be406 2026-12-11 darwin-aarch64 https://nodejs.org/dist/v26.15.0/node-v26.15.0-darwin-arm64.tar.gz
 user-tool node 26.15.0 4cb7bb2d4757f21159359588d340a77df31c6055af4948e0891de910474f7f06 2026-12-11 darwin-x86_64 https://nodejs.org/dist/v26.15.0/node-v26.15.0-darwin-x64.tar.gz
 user-npm textlint 16.1.4 4a29339219b849f3a76ddd4385e4c70910be52114f269458d226a70dc45e6891 2026-12-11 - tools/textlint
+user-npm impeccable 4.13.20 0e7fc968bb2800f4850511d8cfe4272fe2bfa45a732864fa05f507f58c75e0ef 2026-12-24 - tools/impeccable
 npm claude 2.1.341 5d6b80ed4420f20484d3638a71a38e8289b50bebb6c9a69dc8409ea432c95517 2026-12-11 - tools/claude
 skill grilling 26fa27ad68141638ee4bc87a99b37dbca79a13da - 2026-12-11 - https://github.com/mattpocock/skills#skills/productivity/grilling
 plugin commit-commands 30202c767cfaf325212b3921ab484f83adaec850 - 2026-12-20 - https://github.com/anthropics/claude-plugins-official#plugins/commit-commands
+optional security-scan 795e7de78ce245afe553d299be32b3eac3e741f0 - 2026-12-24 - https://github.com/anthropics/claude-plugins-official#plugins/claude-security
+trial hyperframes 34e84b849afd5c8680e3d087cbe6144eec1f794f - 2026-12-24 - https://github.com/heygen-com/hyperframes#skills
+trial archify ad52098b526890ccdf8e7a535795ebea145f419e - 2026-12-24 - https://github.com/tt-a1i/archify#archify
+trial graphify e1857cf6312ee78b3e3a31224fce3124930b667c - 2026-12-24 - https://github.com/Graphify-Labs/graphify#skills/graphify
+trial understand-anything 318de6c5cac3f155beede91d2db3ba8d3344a7a8 - 2026-12-24 - https://github.com/KnowifyLab/Understand-Anything#understand-anything-plugin
+trial rederive f8f4629de73a04ba23f40fe4659b629364fa47e9 - 2026-12-24 - https://github.com/EricJujianZou/rederive

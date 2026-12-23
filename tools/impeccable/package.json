@@ -1,0 +1,8 @@
+{
+  "name": "uskn-harness-impeccable",
+  "private": true,
+  "description": "impeccable's detector, pinned by the lockfile beside this file; versions.txt pins the lockfile.",
+  "dependencies": {
+    "impeccable": "4.13.20"
+  }
+}

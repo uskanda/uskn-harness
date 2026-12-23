@@ -1,6 +1,6 @@
 {
   "name": "uskn-harness",
-  "description": "The owner's harness for agentic coding: one plugin of skills, and the external plugins it depends on.",
+  "description": "The owner's harness for agentic coding: one plugin of skills, the external plugins it depends on, and pinned external plugins a person installs by hand.",
   "owner": {
     "name": "uskanda"
   },
@@ -22,6 +22,86 @@
         "sha": "30202c767cfaf325212b3921ab484f83adaec850"
       },
       "description": "Anthropic's /commit, /commit-push-pr, and /clean_gone, pinned by versions.txt."
+    },
+    {
+      "name": "security-scan",
+      "source": {
+        "source": "git-subdir",
+        "url": "https://github.com/anthropics/claude-plugins-official.git",
+        "path": "plugins/claude-security",
+        "sha": "795e7de78ce245afe553d299be32b3eac3e741f0"
+      },
+      "description": "Optional: Anthropic's security scan, with its hooks and mod. Install by hand when needed; pinned by versions.txt."
+    },
+    {
+      "name": "hyperframes",
+      "source": {
+        "source": "git-subdir",
+        "url": "https://github.com/heygen-com/hyperframes.git",
+        "path": "skills",
+        "sha": "34e84b849afd5c8680e3d087cbe6144eec1f794f"
+      },
+      "skills": [
+        "./hyperframes",
+        "./hyperframes-cli",
+        "./hyperframes-registry",
+        "./media-use",
+        "./reverse-any-video",
+        "./style-sampling",
+        "./figma",
+        "./slideshow",
+        "./remotion-to-hyperframes"
+      ],
+      "description": "Trial until 2027-01-31: HeyGen's skills for making video from HTML. Install by hand; pinned by versions.txt."
+    },
+    {
+      "name": "archify",
+      "source": {
+        "source": "git-subdir",
+        "url": "https://github.com/tt-a1i/archify.git",
+        "path": "archify",
+        "sha": "ad52098b526890ccdf8e7a535795ebea145f419e"
+      },
+      "skills": [
+        "./"
+      ],
+      "description": "Trial until 2027-01-31: a skill that draws architecture and flow diagrams as standalone HTML. Install by hand; pinned by versions.txt."
+    },
+    {
+      "name": "graphify",
+      "source": {
+        "source": "git-subdir",
+        "url": "https://github.com/Graphify-Labs/graphify.git",
+        "path": "skills/graphify",
+        "sha": "e1857cf6312ee78b3e3a31224fce3124930b667c"
+      },
+      "skills": [
+        "./"
+      ],
+      "description": "Trial until 2027-01-31: the graphify skill alone, without the upstream plugin's hooks and MCP server. Install by hand; pinned by versions.txt."
+    },
+    {
+      "name": "understand-anything",
+      "source": {
+        "source": "git-subdir",
+        "url": "https://github.com/KnowifyLab/Understand-Anything.git",
+        "path": "understand-anything-plugin",
+        "sha": "318de6c5cac3f155beede91d2db3ba8d3344a7a8"
+      },
+      "hooks": {
+        "PostToolUse": [],
+        "SessionStart": []
+      },
+      "description": "Trial until 2027-01-31: codebase knowledge graphs and tours, with the upstream hooks turned off. Install by hand; pinned by versions.txt."
+    },
+    {
+      "name": "rederive",
+      "source": {
+        "source": "github",
+        "repo": "EricJujianZou/rederive",
+        "sha": "f8f4629de73a04ba23f40fe4659b629364fa47e9"
+      },
+      "description": "Trial until 2027-01-31: a skill that has you re-derive the design of code an agent wrote. Install by hand; pinned by versions.txt."
     }
   ]
 }
