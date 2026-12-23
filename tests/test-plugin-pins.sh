@@ -76,7 +76,19 @@ JSON
   grep -q "\"sha\": \"$new\"" "$d/marketplace.json"
 }
 
+# A domain whose top name has no address (as githubusercontent.com) still exists when it has name servers.
+domain_with_name_servers() {
+  d=$(scratch)
+  mkdir -p "$d/s" "$d/bin" "$d/web"
+  printf '%s\n' 'See https://raw.registered.dev/x and https://gone.dev/y.' >"$d/s/SKILL.md"
+  printf '%s\n' '#!/bin/sh' 'case "$*" in *registered.dev*) echo ns1.provider.net. ;; esac' >"$d/bin/dig"
+  chmod +x "$d/bin/dig"
+  PATH="$d/bin:$PATH" USKN_NAMES_WEB="file://$d/web/" sh "$ROOT/scripts/check-names.sh" "$d/s" >"$d/out" || true
+  test "$(cat "$d/out")" = "missing domain gone.dev"
+}
+
 it "名前の検査は、コードの範囲と囲みの外の文章からは、パッケージの名前を拾わない" prose_names_nothing
 it "update-plugins は、同じコミットに固定した別の項目のmarketplaceの固定を動かさない" moves_only_its_entry
 it "update-plugins は、リポジトリの根にあるプラグインの固定も動かす" moves_root_plugin
+it "名前の検査は、名前の引けないドメインでも、ネームサーバーを持てば、有るとみなす" domain_with_name_servers
 finish
