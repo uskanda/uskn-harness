@@ -790,6 +790,45 @@ remeasure_shows_cost() {
   grep '^| `plugin/skills/alpha` |' "$w/report" | grep -q '費用 差なし、時間 差なし'
 }
 
+# A part's runs that measured nothing (the API's error) stop the re-measurement: no row, no proposal.
+remeasure_stops_on_api_error() {
+  w=$(world)
+  c=$(ref "$w" refs/heads/stable)
+  # The two base sets pass; the first start with alpha left out hits the limit.
+  printf '%s\n' ok ok ok ok ok ok limit >"$w/plan"
+  if in_world "$w" sh "$LOOP" remeasure "$c" >"$w/report" 2>"$w/err"; then return 1; fi
+  cat "$w/report" "$w/err"
+  fails grep -q '^- `plugin/skills/alpha`' "$w/report"
+}
+
+# The follow-up compares tonight's runs with the previous version's runs of the same effort.
+follow_reads_same_effort() {
+  w=$(world)
+  seen "$w" 1.0.0 model-a
+  s=$(ref "$w" refs/heads/stable)
+  mkdir -p "$w/clone/.harness/evals/runs"
+  echo 'answer 1' >"$w/clone/.harness/evals/runs/$s.1.0.0-model-a-effort-xhigh.1"
+  echo 'answer 1' >"$w/clone/.harness/evals/runs/$s.1.0.0-model-a-effort-xhigh.2"
+  (USKN_LOOP_EFFORT=xhigh in_world "$w" sh "$LOOP" run)
+  cat "$w/log/body"
+  grep -q '^| answer | 1/3 | 1/3 | 3/3 |' "$w/log/body"
+}
+
+# A compare at another effort keeps its own result: it neither reads nor replaces the result of medium.
+compare_result_per_effort() {
+  w=$(world)
+  first=$(ref "$w" refs/heads/stable)
+  c=$(advance_main "$w")
+  in_world "$w" sh "$EVAL" compare "$c" "$first" >/dev/null
+  echo 0 >"$w/runs"
+  printf '%s\n' ng ng ng >"$w/plan"
+  (USKN_LOOP_EFFORT=xhigh fails in_world "$w" sh "$EVAL" compare "$c" "$first" >"$w/report")
+  cat "$w/report"
+  test "$(cat "$w/runs")" = 9
+  in_world "$w" sh "$EVAL" passed "$c"
+  (USKN_LOOP_EFFORT=xhigh fails in_world "$w" sh "$EVAL" passed "$c")
+}
+
 it "INV-12：ループの起動コマンドは、\`loop/\` で始まるブランチと \`stable\` の参照のほかへのpushを拒否する" push_only_loop_and_stable
 it "INV-12：ループの起動コマンドが開くPRは、draftであり、本文に評価の結果を含む" pr_is_draft_with_results
 it "INV-12：変更の無い結果は、PRではなくissueで出る" no_change_is_issue
@@ -828,4 +867,7 @@ it "部品の測り直しは、プラグインを丸ごと外した対照を1組
 it "評価の報告は、課題ごとと合計の費用と時間を、ぶれの幅を超えたときだけ増か減と書き、合否を変えない" cost_compared_in_report
 it "費用か時間を読めない起動がある組は、比べずにそう書く" cost_unread_not_compared
 it "部品の測り直しの報告は、部品ごとの費用と時間の判定を出す" remeasure_shows_cost
+it "部品を外した実行がAPIの誤りで測れなかったとき、部品の測り直しは止まり、その部品を提案に出さない" remeasure_stops_on_api_error
+it "追随のループは、前回の版の同じeffortの記録と比べる" follow_reads_same_effort
+it "ほかのeffortの評価は、medium の合否を読まず、書き換えもしない" compare_result_per_effort
 finish
