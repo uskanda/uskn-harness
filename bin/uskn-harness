@@ -10,6 +10,10 @@
 #                                   Both show what they would write, then ask at a terminal; away from one, they
 #                                   write only with --yes.
 #   doctor                          report what is missing or stale in the user layer and the repository here
+#   capture [--dry-run] [--yes] [--host NAME | --no-host]
+#                                   carry what a person changed by hand in the user layer's settings and instructions
+#                                   back into this repository, as a branch cut from main and a pull request; with a
+#                                   host, as install picks it, settings it adds go to that host's settings
 #   untrusted [claude arguments...] start Claude Code in the `untrusted` sandbox tier
 # USKN_HARNESS_VERSIONS names another version list (for tests); the default is the clone's versions.txt.
 # USKN_HARNESS_HOSTS names another folder of host settings, and USKN_HARNESS_NODE another node (both for tests).
@@ -28,6 +32,7 @@ usage() {
   echo "usage: uskn-harness install [--dry-run] [--adopt] [--yes] [--host NAME | --no-host]" >&2
   echo "       uskn-harness init [--unattended yes|no] [--protected yes|no] [--checks yes|no] [--yes]" >&2
   echo "       uskn-harness doctor" >&2
+  echo "       uskn-harness capture [--dry-run] [--yes] [--host NAME | --no-host]" >&2
   echo "       uskn-harness untrusted [claude arguments...]" >&2
   exit 2
 }
@@ -59,6 +64,12 @@ put() {
   mkdir -p "$(dirname "$work/stage/$2")"
   cp "$1" "$work/stage/$2"
 }
+
+# The files install places that come from this clone: the file in this repository, then its place in ~/.claude.
+# A host's settings are layered over the first (see stage_settings).
+CLONE_FILES="tiers/dev/settings.json settings.json
+tiers/untrusted/settings.json uskn-harness/untrusted/settings.json
+templates/user/instructions.md CLAUDE.md"
 
 # pick_host: set host to the host whose settings are layered: none with --no-host (host_arg `-`), the one named
 # by --host (host_arg), else the one this machine is named as (`hostname -s`), if it has settings.
@@ -574,6 +585,234 @@ doctor() {
   return "$status"
 }
 
+# capture: carry what a person changed by hand in the files install placed from this clone back into this
+# repository. The changes are the differences between the user layer and this clone's HEAD, the version install
+# placed; they are applied to main as it is on origin, on a new branch committed in a worktree, so the clone install
+# reads from is left as it is. Settings are compared value by value; the instructions are merged as text.
+capture() {
+  dry=no yes=no host_arg=
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --dry-run) dry=yes ;;
+      --yes) yes=yes ;;
+      --host)
+        [ $# -ge 2 ] && [ -n "$2" ] && [ "$2" != - ] && [ -z "$host_arg" ] || usage
+        host_arg=$2
+        shift
+        ;;
+      --no-host)
+        [ -z "$host_arg" ] || usage
+        host_arg=-
+        ;;
+      *) usage ;;
+    esac
+    shift
+  done
+  new_work
+  pick_host
+  base_branch=$(awk -F '=' '{ gsub(/[ \t]/, "") } $1 == "base_branch" { print $2 }' "$root/harness.conf")
+  base_branch=${base_branch:-main}
+  node_bin=$(find_node) || { echo "capture: node is missing; run uskn-harness install" >&2; exit 1; }
+  settings_js=$root/scripts/capture-settings.js
+  merge_js=$root/scripts/merge-settings.js
+  git -C "$root" fetch -q origin "$base_branch" || { echo "capture: could not fetch $base_branch from origin" >&2; exit 1; }
+  tip=$(git -C "$root" rev-parse FETCH_HEAD)
+  hsrc=
+  if [ -n "$host" ]; then
+    hsrc=hosts/$host/settings.json
+    echo "host: $host (settings this machine adds go to $hsrc)"
+  fi
+
+  # For each file: base/<n> as install placed it from HEAD, main/<n> as main would place it, and its changes.
+  # A settings change is `<to>\t<shown>\t<change>`, where <to> is where it goes: `common` (the file of this
+  # repository), `host` (the host's settings), or `both` (a removal, made in each that holds the value).
+  mkdir -p "$work/base" "$work/main" "$work/take" "$work/new" "$work/hostfile"
+  : >"$work/files"
+  n=0 found=no
+  printf '%s\n' "$CLONE_FILES" >"$work/clone-files"
+  while read -r src rel; do
+    n=$((n + 1))
+    here_file=$claude_dir/$rel
+    [ -f "$here_file" ] || continue
+    git -C "$root" show "HEAD:$src" >"$work/base/$n" 2>/dev/null || continue
+    git -C "$root" show "$tip:$src" >"$work/main/$n" 2>/dev/null || continue
+    layered=no
+    if [ "$rel" = settings.json ] && [ -n "$hsrc" ]; then
+      layered=yes
+      git -C "$root" show "HEAD:$hsrc" >"$work/hostfile/base" 2>/dev/null || echo '{}' >"$work/hostfile/base"
+      git -C "$root" show "$tip:$hsrc" >"$work/hostfile/main" 2>/dev/null || echo '{}' >"$work/hostfile/main"
+      "$node_bin" "$merge_js" "$work/base/$n" "$work/hostfile/base" "$hsrc" >"$work/base-layered"
+      "$node_bin" "$merge_js" "$work/main/$n" "$work/hostfile/main" "$hsrc" >"$work/main-layered"
+    else
+      cp "$work/base/$n" "$work/base-layered"
+      cp "$work/main/$n" "$work/main-layered"
+    fi
+    case $src in
+      *.json)
+        if ! "$node_bin" "$settings_js" diff "$work/base-layered" "$here_file" >"$work/all" 2>"$work/err"; then
+          echo "capture: ~/.claude/$rel is not valid JSON; left out" >&2
+          continue
+        fi
+        # Leave out what the person keeps in the user layer alone, and what main already holds.
+        if [ -f "$state/local-only" ]; then
+          awk -F '\t' -v r="$rel" 'NR == FNR { if ($1 == r) keep[$2] = 1; next } !($1 in keep)' \
+            "$state/local-only" "$work/all" >"$work/mine"
+        else
+          cp "$work/all" "$work/mine"
+        fi
+        "$node_bin" "$settings_js" pending "$work/main-layered" <"$work/mine" |
+          awk -v layered="$layered" '{
+            to = "common"
+            if (layered == "yes") to = (substr($0, 1, 1) == "-") ? "both" : "host"
+            print to "\t" $0
+          }' >"$work/take/$n"
+        [ -s "$work/take/$n" ] || continue
+        echo "capture: ~/.claude/$rel -> $src${hsrc:+ and $hsrc}"
+        awk -F '\t' -v h="$hsrc" '{ print "  " ($1 == "host" ? "[" h "] " : "") $2 }' "$work/take/$n"
+        ;;
+      *)
+        cmp -s "$here_file" "$work/base/$n" && continue
+        cmp -s "$here_file" "$work/main/$n" && continue
+        if ! git merge-file -q -p "$here_file" "$work/base/$n" "$work/main/$n" >"$work/new/$n"; then
+          echo "capture: ~/.claude/$rel and $src on $base_branch changed the same lines; left out (carry it by hand)"
+          continue
+        fi
+        cmp -s "$work/new/$n" "$work/main/$n" && continue
+        echo "capture: ~/.claude/$rel -> $src"
+        diff -u -L "a/$src" -L "b/$src" "$work/main/$n" "$work/new/$n" | sed 's/^/  /' || true
+        echo whole >"$work/take/$n"
+        ;;
+    esac
+    printf '%s %s %s\n' "$n" "$src" "$rel" >>"$work/files"
+    found=yes
+  done <"$work/clone-files"
+
+  # An external skill comes from its own repository at a pinned commit; an edit to it belongs there.
+  if [ -f "$state/managed" ]; then
+    grep '^skills/' "$state/managed" | while read -r rel; do
+      if [ ! -f "$claude_dir/$rel" ] || untouched "$rel"; then continue; fi
+      echo "capture: ~/.claude/$rel was changed after install; it comes from an external repository at a pinned commit, so it is not carried (send the change there)"
+    done
+  fi
+
+  if [ "$found" = no ]; then
+    echo "capture: nothing to carry"
+    return 0
+  fi
+  [ "$dry" = yes ] && return 0
+  if [ "$yes" = no ] && [ ! -t 0 ]; then
+    echo "capture: not at a terminal, so nothing was written; run it at a terminal, or pass --yes after reading the changes above" >&2
+    exit 1
+  fi
+
+  # At a terminal, the person picks each change: carry it, skip it this time, or keep it in the user layer alone.
+  # With a host, a setting the machine adds goes to the host's settings unless the person sends it to the common.
+  if [ "$yes" = no ]; then
+    while read -r n src rel; do
+      if [ "$(cat "$work/take/$n")" = whole ]; then
+        printf 'capture: carry the change to %s shown above? [y/N] ' "$src" >&2
+        read -r _answer || _answer=
+        case $_answer in y | Y | yes) ;; *) : >"$work/take/$n" ;; esac
+        continue
+      fi
+      : >"$work/picked"
+      while IFS="$(printf '\t')" read -r to shown change <&3; do
+        if [ "$to" = host ]; then
+          printf 'capture: %s\n  carry it to %s? [y]es, [c]ommon settings instead, [N]o, [l]ocal only (never ask again) ' \
+            "$shown" "$hsrc" >&2
+        else
+          printf 'capture: %s\n  carry it? [y]es, [N]o, [l]ocal only (never ask again) ' "$shown" >&2
+        fi
+        read -r _answer || _answer=
+        case $_answer in
+          y | Y | yes) printf '%s\t%s\t%s\n' "$to" "$shown" "$change" >>"$work/picked" ;;
+          c | C) [ "$to" = host ] && printf 'common\t%s\t%s\n' "$shown" "$change" >>"$work/picked" ;;
+          l | L | local)
+            mkdir -p "$state"
+            printf '%s\t%s\n' "$rel" "$shown" >>"$state/local-only"
+            ;;
+        esac
+      done 3<"$work/take/$n"
+      cp "$work/picked" "$work/take/$n"
+    done <"$work/files"
+  fi
+  chosen=no
+  while read -r n src rel; do
+    [ -s "$work/take/$n" ] && chosen=yes
+  done <"$work/files"
+  if [ "$chosen" = no ]; then
+    echo "capture: nothing chosen; nothing written"
+    return 0
+  fi
+
+  branch="capture/$(date +%Y%m%d-%H%M%S)"
+  tree=$work/tree
+  trap 'git -C "$root" worktree remove --force "$tree" 2>/dev/null; rm -rf "$work"; git -C "$root" worktree prune' EXIT INT TERM
+  git -C "$root" worktree add -q -b "$branch" "$tree" "$tip"
+  # The pre-push hook runs make verify in the worktree, with the tools of the clone.
+  if [ -d "$root/.tools" ]; then ln -s "$root/.tools" "$tree/.tools"; fi
+  {
+    echo 'ユーザー層で手で変えた設定を取り込む'
+    echo
+    echo "\`uskn-harness capture\` が、~/.claude で手で変えた次の変更を取り込む。"
+  } >"$work/message"
+  # carry TO-PATTERN FROM DEST REL: apply the chosen changes whose <to> matches TO-PATTERN to FROM, as DEST.
+  carry() {
+    awk -F '\t' -v p="$1" '$1 ~ p' "$work/take/$n" | cut -f 2- >"$work/these"
+    [ -s "$work/these" ] || return 0
+    mkdir -p "$(dirname "$tree/$3")"
+    "$node_bin" "$settings_js" apply "$2" <"$work/these" >"$tree/$3"
+    cmp -s "$tree/$3" "$2" && git -C "$tree" diff --quiet -- "$3" && return 0
+    printf '\n%s（~/.claude/%s から）\n' "$3" "$4" >>"$work/message"
+    cut -f 1 "$work/these" | sed 's/^/    /' >>"$work/message"
+    git -C "$tree" add -- "$3"
+  }
+  while read -r n src rel; do
+    [ -s "$work/take/$n" ] || continue
+    if [ "$(cat "$work/take/$n")" = whole ]; then
+      cp "$work/new/$n" "$tree/$src"
+      printf '\n%s（~/.claude/%s から）\n' "$src" "$rel" >>"$work/message"
+      diff -u "$work/main/$n" "$work/new/$n" | sed '1,2d; /^[^+-]/d; s/^/    /' >>"$work/message" || true
+      git -C "$tree" add -- "$src"
+      continue
+    fi
+    carry '^(common|both)$' "$work/main/$n" "$src" "$rel"
+    if [ "$rel" = settings.json ] && [ -n "$hsrc" ]; then
+      carry '^(host|both)$' "$work/hostfile/main" "$hsrc" "$rel"
+    fi
+  done <"$work/files"
+  if git -C "$tree" diff --cached --quiet; then
+    echo "capture: the chosen changes change nothing on $base_branch; nothing written"
+    return 0
+  fi
+  cp "$work/message" "$work/body"
+  printf '\nTest-Exempt: config: ユーザー層で手で変えた設定と指示の値だけを取り込む\n' >>"$work/message"
+  git -C "$tree" commit -q -F "$work/message"
+  echo "capture: committed on $branch"
+
+  # With the hook enabled, the push has passed make verify, and the pull request is ready for review.
+  hooked=no
+  [ "$(git -C "$root" config core.hooksPath 2>/dev/null || true)" = .githooks ] && hooked=yes
+  if ! git -C "$tree" push -q -u origin "$branch"; then
+    echo "capture: the push failed; $branch stays committed in this clone (fix it, then push it and open the pull request)" >&2
+    exit 1
+  fi
+  echo "capture: pushed $branch"
+  draft=
+  if [ "$hooked" = no ]; then
+    draft=--draft
+    printf '\nmake verify はpushの前に走っていない（このcloneでpre-pushのhookが有効でない）。CIの結果を見てからdraftを外す。\n' >>"$work/body"
+  fi
+  if command -v gh >/dev/null 2>&1; then
+    # shellcheck disable=SC2086
+    (cd "$tree" && gh pr create --base "$base_branch" --head "$branch" $draft \
+      --title 'ユーザー層で手で変えた設定を取り込む' --body-file "$work/body") ||
+      echo "capture: gh could not open the pull request; open one for $branch" >&2
+  else
+    echo "capture: gh is missing; open a pull request for $branch"
+  fi
+}
+
 untrusted() {
   # The tier's settings are read from this clone; start only when they are the committed ones, so an edit left in
   # the working tree cannot loosen the session unnoticed.
@@ -610,5 +849,6 @@ case $cmd in
   init) init "$@" ;;
   doctor) doctor "$@" ;;
   untrusted) untrusted "$@" ;;
+  capture) capture "$@" ;;
   *) usage ;;
 esac
