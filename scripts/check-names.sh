@@ -123,18 +123,35 @@ while read -r kind name; do
     pypi) url="$pypi/$name/json" ;;
     domain) url="$web$name" ;;
   esac
-  # A registry's 404, or a file a test's registry lacks, means the package does not exist; any answer from a host
-  # means the domain does. A failed name lookup counts only when a second try fails too. Anything else, such as a
-  # rate limit or a server error, is unchecked.
+  # A registry's 404, or a file a test's registry lacks, means the package does not exist; anything else, such as a
+  # rate limit or a server error, is unchecked. A domain exists when its host answers at all, or when it has name
+  # servers (its top name may have no address, as githubusercontent.com); it does not when its name cannot be
+  # looked up and it has no name servers. Only the first byte is asked for, so a large page does not time out.
   verdict=unchecked
   for try in 1 2; do
     code=0
-    http=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 "$url" 2>/dev/null) || code=$?
-    case $kind:$code:$http in
-      domain:0:* | *:0:000) verdict=exists ;;
-      *:0:2??) verdict=exists ;;
-      *:0:404 | *:37:*) verdict=missing ;;
-      *:6:*) verdict=missing; [ "$try" = 1 ] && { sleep 2; continue; } ;;
+    http=$(curl -sS -o /dev/null -r 0-0 -w '%{http_code}' --max-time 20 "$url" 2>/dev/null) || code=$?
+    if [ "$kind" = domain ]; then
+      case $code:$http in
+        0:* | *:[1-5]??) verdict=exists ;;
+        *)
+          if command -v dig >/dev/null 2>&1; then
+            if [ -n "$(dig +short NS "$name" 2>/dev/null)" ]; then
+              verdict=exists
+            elif [ "$code" = 6 ] || [ "$code" = 37 ]; then
+              verdict=missing
+            fi
+          elif [ "$code" = 6 ] || [ "$code" = 37 ]; then
+            verdict=missing
+            [ "$try" = 1 ] && { sleep 2; continue; }
+          fi
+          ;;
+      esac
+      break
+    fi
+    case $code:$http in
+      0:000 | 0:2??) verdict=exists ;;
+      0:404 | 37:*) verdict=missing ;;
       *) verdict=unchecked ;;
     esac
     break
