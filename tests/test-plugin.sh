@@ -60,18 +60,24 @@ marketplace_points_here() {
   test "$(json_values "$MARKETPLACE" 'plugins[].source' | wc -l)" -eq 1
 }
 
-# The external plugins the marketplace lists are those of the version list, at the same commit, and the harness's
-# plugin depends on each, so installing it brings them.
+# The external plugins the marketplace lists are those of the version list (kinds plugin, optional, and trial), at
+# the same commit. The harness's plugin depends on each `plugin`, so installing it brings them, and on no other: a
+# person installs an optional plugin or a trial by hand.
 external_plugins_pinned() {
   harness=$(json_values "$MANIFEST" name)
-  listed=$(awk '$1 == "plugin"' "$VERSIONS" | wc -l)
-  test "$listed" -ge 1
+  listed=$(awk '$1 == "plugin" || $1 == "optional" || $1 == "trial"' "$VERSIONS" | wc -l)
+  test "$(awk '$1 == "plugin"' "$VERSIONS" | wc -l)" -ge 1
   test "$(json_values "$MARKETPLACE" 'plugins[].name' | grep -cvx "$harness")" -eq "$listed"
   test "$(json_values "$MARKETPLACE" 'plugins[].source.sha' | wc -l)" -eq "$listed"
-  awk '$1 == "plugin" { print $2, $3 }' "$VERSIONS" | while read -r name sha; do
+  awk '$1 == "plugin" || $1 == "optional" || $1 == "trial" { print $1, $2, $3 }' "$VERSIONS" | while read -r kind name sha; do
     json_has "$MARKETPLACE" 'plugins[].name' "$name" || { echo "the marketplace does not list $name"; exit 1; }
     json_has "$MARKETPLACE" 'plugins[].source.sha' "$sha" || { echo "the marketplace does not pin $name at $sha"; exit 1; }
-    json_has "$MARKETPLACE" 'plugins[].dependencies[]' "$name" || { echo "the harness's plugin does not depend on $name"; exit 1; }
+    if [ "$kind" = plugin ]; then
+      json_has "$MARKETPLACE" 'plugins[].dependencies[]' "$name" || { echo "the harness's plugin does not depend on $name"; exit 1; }
+    elif json_has "$MARKETPLACE" 'plugins[].dependencies[]' "$name"; then
+      echo "the harness's plugin depends on $name, which a person installs by hand"
+      exit 1
+    fi
   done
 }
 
@@ -168,6 +174,15 @@ git_skills_invocation() {
   done
 }
 
+# The UI skill checks the changed screen files with the pinned detector, and says what each exit status means.
+ui_runs_detector() {
+  skill="$PLUGIN/skills/ui/SKILL.md"
+  grep -q 'impeccable detect' "$skill"
+  grep -q 'IMPECCABLE_NO_UPDATE_CHECK=1' "$skill"
+  for status in 0 1 2; do grep -q "\`$status\`" "$skill" || { echo "exit status $status is not explained"; return 1; }; done
+  grep -q '^user-npm impeccable ' "$VERSIONS"
+}
+
 it "INV-10：プラグインがhookを持たない" no_hooks
 it "INV-10：プラグインがmodを持たない" no_mods
 it "プラグインの定義が、Claude Codeの検証のコマンドを通る" validates
@@ -176,8 +191,9 @@ it "プラグインが、18のスキルを含む" listed_skills
 it "スキルはどれも、名前と説明を持ち、500行以内である" skills_well_formed
 it "日本語の文章のスキルのtextlintのコマンドは、ユーザー層の道具のフォルダーを PATH の先頭に置く" textlint_command_finds_node
 it "GitLabのMRのスキルは、確認点か残りの作業があるときだけ、draftのオプションを付けさせる" gitlab_mr_ready_unless_work_remains
-it "marketplaceは、版の一覧で固定した外部のプラグインを同じコミットで載せ、ハーネスのプラグインはそれに依存する" external_plugins_pinned
+it "marketplaceは、版の一覧で固定した外部のプラグインを同じコミットで載せ、ハーネスのプラグインは plugin の項目だけに依存する" external_plugins_pinned
 it "別名のスキルは、人だけが呼べ、呼び先のスキルを名指す" aliases_name_their_target
+it "uiのスキルは、変えた画面のファイルに、版を固定したimpeccable detectをかけ、終了コードの意味を書く" ui_runs_detector
 it "ブランチを決める節は、それを持つgitのスキルのどれでも同じ文面である" branch_model_same_everywhere
 it "gitのスキルは、switch-base と sync-base だけをモデルが呼べ、ほかは人だけが呼べる" git_skills_invocation
 finish
