@@ -691,7 +691,7 @@ inventory() {
     json_paths "$work/stage/settings.json" | grep -e '^hooks\.' -e '^statusLine' | LC_ALL=C sort -u >"$work/placed" || true
     json_paths "$cfg/settings.json" | grep -e '^hooks\.' -e '^statusLine' | LC_ALL=C sort -u |
       LC_ALL=C comm -23 - "$work/placed" | awk '
-        { g = $0; if (index(g, "hooks.") == 1) { g = substr(g, 7); sub(/[.[=].*$/, "", g); g = "hooks." g } else g = "statusLine"
+        { g = $0; if (index(g, "hooks.") == 1) { g = substr(g, 7); sub(/\[.*$/, "", g); sub(/[.=].*$/, "", g); g = "hooks." g } else g = "statusLine"
           print g "\t" $0 }' >"$work/hooks"
   fi
   cut -f 1 "$work/hooks" | LC_ALL=C sort -u | while IFS= read -r n; do
