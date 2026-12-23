@@ -30,5 +30,10 @@ description: Guidelines for building and changing user interfaces - states, acce
 
 - Run the app and look at each state on a real screen or simulator, in light and dark mode, at a narrow and a wide
   size. Take screenshots and look at them; a passing test does not show layout.
+- Run the pinned detector on the screen files you changed, not on the whole tree. `uskn-harness install` puts it in
+  the user layer; put the tools folder first on `PATH`, because it starts the `node` installed beside it:
+  `PATH="$HOME/.claude/uskn-harness/tools/bin:$PATH" IMPECCABLE_NO_UPDATE_CHECK=1 IMPECCABLE_NO_ENGINE_CONSOLIDATION=1 impeccable detect <files>`.
+  Exit `0` means no findings, `1` means it could not check a file, and `2` means findings. Fix each finding, or
+  leave it and give the reason in one line in the pull request. Do not install impeccable's skills or hooks.
 - When a change is only visual and has no test, commit it with `Test-Exempt: ui-visual: <what changed>` and attach
   the before and after screenshots to the pull request.

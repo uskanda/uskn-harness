@@ -250,6 +250,7 @@ Linuxでは、sandboxの中から開発サーバーのポートを開けない�
 |---|---|---|
 | スキル | ユーザー層 | このリポジトリが公開する1つのプラグイン |
 | 外部のプラグイン | ユーザー層 | ハーネスのプラグインの依存として、同じmarketplaceに版を固定して載せる |
+| 任意のプラグインと、お試しのプラグイン | ユーザー層 | 依存にせず、同じmarketplaceに版を固定して載せる。人が要るときに手で入れる |
 | `dev` と `untrusted` の設定、全リポジトリに共通の短い指示、スキルが使う道具、外部のスキル | ユーザー層 | `uskn-harness install` |
 | pre-pushのhook、`.claude/settings.json`、検査の写し | 製品リポジトリ | `uskn-harness init` |
 
@@ -266,7 +267,7 @@ Linuxでは、sandboxの中から開発サーバーのポートを開けない�
 - 英語の文章の短い規則
 - エージェント向けの文書の書き方
 - TDD
-- UIの指針
+- UIの指針（変えた画面のファイルに、版を固定した `impeccable detect` をかける）
 - GitLabのMRを作る手順
 - gitの決まった手順：`switch-base`、`sync-base`、`rebase`、`cleanup-merged`、`release`
 - 統合先、既定のブランチ、QAのブランチへのMRとPR：`mr`、`mr-main`、`mr-qa`
@@ -288,6 +289,32 @@ PRとMRは、`make verify` が通り、所有者への確認点と残りの作�
 面談のスキルは、外部の `mattpocock/skills` の `grilling` を、版を固定して参照する。
 プラグインは `plugin/` に置く。このリポジトリがmarketplaceを兼ねる。
 利用者は `claude plugin marketplace add uskanda/uskn-harness#stable` で、`stable` の参照を追う。
+
+### 外部のスキルとプラグイン
+
+marketplaceの外部の項目は、`versions.txt` の種類で3つに分かれる。
+
+| 種類 | 入れ方 | 例 |
+|---|---|---|
+| `plugin` | ハーネスのプラグインの依存として、一緒に入る | `commit-commands` |
+| `optional` | 要るときだけ、人が手で入れる。上流のhookとmodを承知の上で、そのまま載せる | `security-scan`（Anthropicの `claude-security`） |
+| `trial` | お試しの部品。人が手で入れる。上流のhookを外して載せる | 下の「お試しの部品」 |
+
+Claude Codeは、第三者のmarketplaceの項目に `claude-` で始まる名前を許さない。そのため、`claude-security` は項目の名前を `security-scan` にして載せる。スキルの名前空間は、上流のプラグインの名前の `claude-security` のままである。
+
+`make update-plugins` は、固定を動かす前に、動かす先のコミットの上流を読み、次の2つを調べる。どちらかに当たった項目は、固定を動かさない。実行は、当たった物の一覧を出して失敗で終わる。
+
+- お試しの項目が、上流のhookのイベントを、marketplaceの項目ですべて空の一覧にしている。上流がmodを持つときは、項目で外せないので当たりとする。
+- 外部のスキルとプラグインの文章（Markdown）が入れさせるnpmとPyPIのパッケージと、URLの登録できるドメインが実在する（`scripts/check-names.sh`）。実在しない名前は、誰でも登録でき、エージェントはそこに置かれた物を入れてしまう。
+
+名前の検査は通信するので、`make verify` には入れない。問い合わせが答えを返さなかった名前は、確かめられなかったと出力し、固定は止めない。
+
+### お試しの部品
+
+お試しの部品は、使うかどうかを期限まで試す外部のプラグインである。所有者が `claude plugin install <名前>@uskn-harness` で手で入れる。既定では入らない。
+各お試しは、`docs/parts.md` に `<名前>@uskn-harness` の行を持ち、退役の条件に始めた日と期限（`期限 YYYY-MM-DD`）と、やめる条件を書く。`make verify` は、`versions.txt` のお試しのどれもが、期限を書いた行を持つことを確かめる。
+期限を過ぎると、1日1回のループが、残すか外すかを尋ねるissueを開く（`scripts/trials.sh`）。同じ一覧では、2回目は開かない。試験の終わりに、marketplaceから外すかを [issue 70](https://github.com/uskanda/uskn-harness/issues/70) で決める。
+入れ方、消し方、先に要る物、注意は、`docs/guide.md` の「お試しの部品」にある。
 
 ### `uskn-harness` のコマンド
 
@@ -374,7 +401,7 @@ Claude Codeのユーザー層の設定は `~/.claude/settings.json` の1つだ�
 
 ### 固定する版
 
-外部のスキル、外部のプラグイン、道具、CIが使う外部の部品は、`versions.txt` に版を固定して並べる。各項目は、確かめた日付を持つ。
+外部のスキル、外部のプラグイン（依存、任意、お試し）、道具、CIが使う外部の部品は、`versions.txt` に版を固定して並べる。各項目は、確かめた日付を持つ。
 npmで入れる道具は、`tools/<名前>/` のロックファイルが各パッケージを完全性のハッシュで固定し、`versions.txt` がロックファイルを固定する。
 `make setup` は、その版の道具を入れる。CI、クラウドのセッション、手元の端末が、同じ `make setup` を使う。
 `install` がユーザー層に入れる道具と外部のスキルも、その版だけにする。
@@ -387,7 +414,7 @@ npmで入れる道具は、`tools/<名前>/` のロックファイルが各パ�
 
 ### 部品台帳
 
-配るものはどれも、`docs/parts.md` に1行を持つ。対象は、スキル、検査、ひな形、sandboxの段階の設定、コマンドである。
+配るものはどれも、`docs/parts.md` に1行を持つ。対象は、スキル、検査、ひな形、sandboxの段階の設定、コマンド、お試しの部品である。
 
 | 項目 | 内容 |
 |---|---|
@@ -455,6 +482,7 @@ Claude Codeの版が上がると、成り立たなくなる項目がありうる
 | 追随 | Claude Codeの版かモデルが、前回の実行と違う | 評価の結果の報告 |
 | 版の更新 | `versions.txt` の確かめた日付が90日より古い | 版を上げる変更と、評価の結果 |
 | 部品の測り直し | モデルが、前回の実行と違う | 部品を1つずつ外した評価の結果と、退役の提案 |
+| お試しの期限 | 台帳のお試しの期限を過ぎた | 残すか外すかを尋ねるissue |
 
 変更のある提案は、draftのPRで出し、本文に評価の結果を書く。変更の無い報告は、issueで出す。
 所有者がPRのdraftを外すことが承認である。

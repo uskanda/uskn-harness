@@ -4,6 +4,8 @@
 # repository can copy, the templates, the settings of the sandbox tiers, and the commands of `uskn-harness`.
 # A sensor is `test: <the name of a test>`, which must exist, or `eval: <task-name>`, whose form alone is checked:
 # the eval run finds out whether the task exists.
+# A trial of the version list (README「お試しの部品」) is a part too, named `<name>@uskn-harness`; its retirement
+# condition holds its deadline, `期限 YYYY-MM-DD`, which the daily loop reads (scripts/trials.sh).
 # Usage: check-parts.sh [ROOT]
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
@@ -56,6 +58,20 @@ while read -r part; do
     status=1
   }
 done <"$tmp/parts"
+
+if [ -f "$root/versions.txt" ]; then
+  awk '$1 == "trial" { print $2 }' "$root/versions.txt" >"$tmp/trials"
+  while read -r name; do
+    row=$(LC_ALL=C grep -F "| \`$name@uskn-harness\` |" "$ledger" || true)
+    if [ -z "$row" ]; then
+      echo "check-parts: the trial $name has no row \`$name@uskn-harness\` in docs/parts.md"
+      status=1
+    elif ! printf '%s\n' "$row" | LC_ALL=C awk -F '|' '{ exit !($5 ~ /期限 [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]/) }'; then
+      echo "check-parts: the retirement condition of the trial $name names no deadline (期限 YYYY-MM-DD)"
+      status=1
+    fi
+  done <"$tmp/trials"
+fi
 
 test_names "$root/tests" >"$tmp/names"
 while IFS=$tab read -r part sensor; do

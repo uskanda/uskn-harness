@@ -329,6 +329,7 @@ run() {
   fi
 
   versions "$main" "$stable"
+  sh "$here/trials.sh" notify "$main" || say "could not report the trials past their deadline"
 
   echo "$version" >"$state/loop/claude-version"
   echo "$model" >"$state/loop/model"
