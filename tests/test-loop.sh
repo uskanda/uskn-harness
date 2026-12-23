@@ -673,6 +673,123 @@ agent_model_named() {
   fails grep -q -- '--model' "$w/log/args"
 }
 
+# The agent's effort is named on every start, so a change of Claude Code's default does not move what is measured.
+agent_effort_named() {
+  w=$(world)
+  mkdir "$w/work"
+  echo 'hello' >"$w/prompt"
+  in_world "$w" sh "$AGENT" "$w/work" "$w/prompt"
+  grep -q -- '--effort medium' "$w/log/args"
+  : >"$w/log/args"
+  (USKN_LOOP_EFFORT=xhigh in_world "$w" sh "$AGENT" "$w/work" "$w/prompt")
+  grep -q -- '--effort xhigh' "$w/log/args"
+  fails grep -q -- '--effort medium' "$w/log/args"
+}
+
+# A record without an effort in its key is a record of medium: medium reads it, and another effort runs its own.
+eval_key_has_effort() {
+  w=$(world)
+  c=$(git -C "$w/clone" rev-parse HEAD)
+  in_world "$w" sh "$EVAL" score "$c" 1 >/dev/null
+  test "$(cat "$w/runs")" = 3
+  (USKN_LOOP_EFFORT=medium in_world "$w" sh "$EVAL" score "$c" 1 >/dev/null)
+  test "$(cat "$w/runs")" = 3
+  (USKN_LOOP_EFFORT=xhigh in_world "$w" sh "$EVAL" score "$c" 1 >/dev/null)
+  test "$(cat "$w/runs")" = 6
+  test -f "$w/clone/.harness/evals/runs/$c.default-effort-xhigh.1"
+  test -f "$w/clone/.harness/evals/runs/$c.default.1"
+}
+
+# measurable_world: print a world whose ledger also holds a part sensed by a test only.
+measurable_world() {
+  w=$(world)
+  mkdir -p "$w/clone/scripts"
+  echo 'exit 0' >"$w/clone/scripts/check.sh"
+  echo '| `scripts/check.sh` | 仮説 | test: 検査のテスト | 条件 |  |' >>"$w/clone/docs/parts.md"
+  git -C "$w/clone" add -A
+  git -C "$w/clone" commit -q -m third
+  git -C "$w/clone" push -q origin main:main main:stable
+  git -C "$w/clone" fetch -q origin
+  echo "$w"
+}
+
+# A part whose sensor is a test only is not touched by the eval tasks: it is listed apart, not left out.
+remeasure_lists_unmeasurable() {
+  w=$(measurable_world)
+  c=$(ref "$w" refs/heads/stable)
+  in_world "$w" sh "$LOOP" remeasure "$c" >"$w/report"
+  cat "$w/report"
+  fails test -e "$w/clone/.harness/evals/runs/$c-without-scripts_check.sh.default.1"
+  sed -n '/^## 測れない部品/,/^## /p' "$w/report" | grep -q 'scripts/check.sh'
+  sed -n '/^## 退役の提案/,$p' "$w/report" | fails grep -q 'scripts/check.sh'
+  fails grep -q '^| `scripts/check.sh` |' "$w/report"
+  # The parts with an eval sensor are measured as before.
+  grep -q '^| `plugin/skills/alpha` |' "$w/report"
+}
+
+# The control: the whole plugin left out, once, beside the parts. It is never a retirement proposal.
+remeasure_has_plugin_control() {
+  w=$(measurable_world)
+  c=$(ref "$w" refs/heads/stable)
+  in_world "$w" sh "$LOOP" remeasure "$c" >"$w/report"
+  cat "$w/report"
+  test -f "$w/clone/.harness/evals/runs/$c-without-plugin.default.1"
+  grep -q 'プラグインなし' "$w/report"
+  sed -n '/^## 退役の提案/,$p' "$w/report" | fails grep -q '`plugin`'
+  # Two base sets, two parts, and the control: five sets of three starts.
+  test "$(cat "$w/runs")" = 15
+}
+
+# cost_plan W: the stand-in's Nth eval start costs line N of W/costplan (0.25 when the plan is shorter).
+cost_plan() {
+  sed '$d' "$1/bin/claude" >"$1/bin/claude.new"
+  cat >>"$1/bin/claude.new" <<'EOF'
+n=$(cat "$W/runs" 2>/dev/null || echo 0)
+c=$(sed -n "${n}p" "$W/costplan" 2>/dev/null)
+printf '{"type":"result","duration_ms":61000,"result":"ok","total_cost_usd":%s,"modelUsage":{"model-a":{}}}\n' "${c:-0.25}"
+EOF
+  mv "$1/bin/claude.new" "$1/bin/claude"
+  chmod +x "$1/bin/claude"
+}
+
+# The cost and the time per task and in total, beside the noise of the two base sets. They change no verdict.
+cost_compared_in_report() {
+  w=$(world)
+  cost_plan "$w"
+  first=$(ref "$w" refs/heads/stable)
+  c=$(advance_main "$w")
+  # The commit's set comes first: its three starts cost twice as much.
+  printf '%s\n' 0.5 0.5 0.5 >"$w/costplan"
+  in_world "$w" sh "$EVAL" compare "$c" "$first" >"$w/report"
+  cat "$w/report"
+  grep -q '^| answer | 0.75 / 0.75 / 1.50 | 増 | 3分3秒 / 3分3秒 / 3分3秒 | 差なし |' "$w/report"
+  grep -q '^| 合計 | 0.75 / 0.75 / 1.50 | 増 |' "$w/report"
+  grep -q '^結果：合格' "$w/report"
+  in_world "$w" sh "$EVAL" passed "$c"
+}
+
+# A group with a start whose cost or time could not be read is not compared, and the report says so.
+cost_unread_not_compared() {
+  w=$(world)
+  first=$(ref "$w" refs/heads/stable)
+  c=$(advance_main "$w")
+  # The plain stand-in prints a cost and no duration.
+  in_world "$w" sh "$EVAL" compare "$c" "$first" >"$w/report"
+  cat "$w/report"
+  grep '^| answer |' "$w/report" | grep -q '比べない'
+  grep '^| answer | 0.03 / 0.03 / 0.03 | 差なし |' "$w/report"
+}
+
+# The re-measurement shows the cost and the time of each part's set against the base sets.
+remeasure_shows_cost() {
+  w=$(world)
+  cost_plan "$w"
+  c=$(ref "$w" refs/heads/stable)
+  in_world "$w" sh "$LOOP" remeasure "$c" >"$w/report"
+  cat "$w/report"
+  grep '^| `plugin/skills/alpha` |' "$w/report" | grep -q '費用 差なし、時間 差なし'
+}
+
 it "INV-12：ループの起動コマンドは、\`loop/\` で始まるブランチと \`stable\` の参照のほかへのpushを拒否する" push_only_loop_and_stable
 it "INV-12：ループの起動コマンドが開くPRは、draftであり、本文に評価の結果を含む" pr_is_draft_with_results
 it "INV-12：変更の無い結果は、PRではなくissueで出る" no_change_is_issue
@@ -704,4 +821,11 @@ it "手で頼む評価は、指定したプラグインを評価するコミッ�
 it "評価は、エージェントに、プラグインのフォルダーと、ユーザー層が入れた道具のフォルダーを作業フォルダーとして足す" eval_adds_plugin_and_tools
 it "INV-08：ループのエージェントに足したフォルダーは、設定が編集を拒否する" agent_added_dirs_read_only
 it "ループのエージェントの起動は、USKN_LOOP_MODEL があるときだけ、そのモデルを指定する" agent_model_named
+it "ループのエージェントの起動は、effortを必ず指定し、既定は medium である" agent_effort_named
+it "評価の記録の鍵はeffortを持ち、effortの無い記録は medium の記録として読む" eval_key_has_effort
+it "部品の測り直しは、センサーがテストだけの部品を外して測らず、測れない部品として別に並べる" remeasure_lists_unmeasurable
+it "部品の測り直しは、プラグインを丸ごと外した対照を1組測り、退役の提案に出さない" remeasure_has_plugin_control
+it "評価の報告は、課題ごとと合計の費用と時間を、ぶれの幅を超えたときだけ増か減と書き、合否を変えない" cost_compared_in_report
+it "費用か時間を読めない起動がある組は、比べずにそう書く" cost_unread_not_compared
+it "部品の測り直しの報告は、部品ごとの費用と時間の判定を出す" remeasure_shows_cost
 finish
