@@ -128,6 +128,19 @@ aliases_name_their_target() {
   done
 }
 
+# A mod is a plugin whose hooks/hooks.json names a hooks module under `modules`; none may be anywhere in the plugin.
+no_mods() {
+  test -d "$PLUGIN"
+  if find "$PLUGIN" -name hooks.json | grep -q .; then
+    echo "the plugin carries a hooks.json"
+    return 1
+  fi
+  if json_paths "$MANIFEST" | grep -q -e '^hooks' -e '^modules'; then
+    echo "the manifest declares hooks or modules"
+    return 1
+  fi
+}
+
 # The section that finds the branches reads the same in every skill that has it.
 branch_model_section() {
   awk '/^## Branches$/ { on = 1; print; next } /^## / { on = 0 } on' "$1"
@@ -156,6 +169,7 @@ git_skills_invocation() {
 }
 
 it "INV-10：プラグインがhookを持たない" no_hooks
+it "INV-10：プラグインがmodを持たない" no_mods
 it "プラグインの定義が、Claude Codeの検証のコマンドを通る" validates
 it "marketplaceの定義が、このリポジトリのプラグインを指している" marketplace_points_here
 it "プラグインが、18のスキルを含む" listed_skills
