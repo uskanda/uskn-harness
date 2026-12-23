@@ -628,8 +628,16 @@ inventory() {
     done <"$work/loose"
   done
 
-  # Plugins: installed from a marketplace, turned on in the user settings, or synced from claude.ai. The harness's
-  # marketplace pins its plugins by commit, so they are left out.
+  # The sources of the marketplaces, `name<TAB>source.key=value`.
+  {
+    if [ -f "$plugins_root/known_marketplaces.json" ]; then json_paths "$plugins_root/known_marketplaces.json"; fi
+    if [ -f "$cfg/settings.json" ]; then json_paths "$cfg/settings.json" | sed -n 's/^extraKnownMarketplaces\.//p'; fi
+  } | awk '{ i = index($0, ".source."); if (i > 1) print substr($0, 1, i - 1) "\t" substr($0, i + 1) }' |
+    LC_ALL=C sort -u >"$work/markets"
+
+  # Plugins: installed from a marketplace, turned on in the user settings, or synced from claude.ai. The plugins of
+  # the harness's marketplace come from this repository, as stable or main has them, so they are left out, unless a
+  # marketplace of that name is recorded with another source.
   : >"$work/plugins"
   if [ -f "$plugins_root/installed_plugins.json" ]; then
     json_paths "$plugins_root/installed_plugins.json" | awk '
@@ -649,8 +657,13 @@ inventory() {
   for d in "$cfg"/plugins/synced/*; do
     [ -d "$d" ] && printf '%s@synced\t%s\tsynced\n' "${d##*/}" "$d" >>"$work/plugins"
   done
+  harness_market=yes
+  if [ -s "$work/markets" ] && awk -F '\t' '$1 == "uskn-harness" { f = 1 } END { exit !f }' "$work/markets" &&
+    ! grep -Eq '^uskn-harness'"$tab"'source\.(repo=uskanda/uskn-harness|url=.*github\.com[:/]uskanda/uskn-harness(\.git)?)$' "$work/markets"; then
+    harness_market=no
+  fi
   while IFS=$tab read -r id dir how; do
-    case $id in *@uskn-harness) continue ;; esac
+    case $id in *@uskn-harness) [ "$harness_market" = no ] || continue ;; esac
     case $how in
       synced) removal="claude plugin disable $id, or turn it off on claude.ai" ;;
       enabled) removal="claude plugin disable $id" ;;
@@ -665,11 +678,6 @@ inventory() {
   done <"$work/plugins"
 
   # Marketplaces whose source names neither a ref nor a sha: what they serve moves with their default branch.
-  {
-    if [ -f "$plugins_root/known_marketplaces.json" ]; then json_paths "$plugins_root/known_marketplaces.json"; fi
-    if [ -f "$cfg/settings.json" ]; then json_paths "$cfg/settings.json" | sed -n 's/^extraKnownMarketplaces\.//p'; fi
-  } | awk '{ i = index($0, "."); r = substr($0, i + 1); if (i > 1 && r ~ /^source\./) print substr($0, 1, i - 1) "\t" r }' |
-    LC_ALL=C sort -u >"$work/markets"
   cut -f 1 "$work/markets" | uniq | while IFS= read -r n; do
     awk -F '\t' -v n="$n" '$1 == n { print $2 }' "$work/markets" >"$work/market"
     grep -Eq '^source\.(ref|sha)=.' "$work/market" && continue
@@ -726,6 +734,11 @@ user_layer_inventory() {
 # terminal agrees. The settings the harness ships deny an agent this command.
 trust() {
   [ $# -ge 1 ] || usage
+  # Claude Code marks the shells it starts; a record made from one would not be a person's.
+  if [ -n "${CLAUDECODE:-}" ]; then
+    echo "trust: refusing to run in a shell Claude Code started; run it yourself at a terminal" >&2
+    exit 1
+  fi
   new_work
   user_layer_inventory
   : >"$work/pick"
