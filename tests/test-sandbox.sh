@@ -353,6 +353,14 @@ user_layer_effort_per_model() {
   done
 }
 
+# A host that picks a model also picks its effort, per model: the owner chose medium for aimini (2026-12-24).
+host_model_has_effort() {
+  for s in "$ROOT"/hosts/*/settings.json; do
+    [ -n "$(json_values "$s" model)" ] || continue
+    json_paths "$s" | grep -q '^modelSettings\.[^.]*\.effortLevel=' || { echo "no per-model effort: $s"; return 1; }
+  done
+}
+
 # Hosts follow `stable`, the commit that passed the evals, as README says.
 hosts_follow_stable() {
   for s in "$ROOT"/hosts/*/settings.json; do
@@ -408,6 +416,7 @@ it "配る設定のどれも、エージェントが skills.sh の一覧から�
 it "端末の設定は、sandboxの外で動かすコマンドを、確認なしの許可の一覧に入れない" host_excluded_commands_not_allowed
 it "配る設定と端末の設定のどれも、sandboxの中からすべてのUnixソケットへの接続を許さない" no_all_unix_sockets
 it "ユーザー層に置く設定は、新しいモデルで無視される最上位の effortLevel を持たない" user_layer_effort_per_model
+it "モデルを選ぶ端末の設定は、そのモデルの effort を modelSettings で指定する" host_model_has_effort
 it "端末の設定は、ハーネスのプラグインを stable の参照で追う" hosts_follow_stable
 it "git と gh をsandboxの外で動かす端末の設定は、sandboxの中から gh のトークンを読ませない" host_hides_gh_when_git_excluded
 it "テストが、\$TMPDIR の外に一時ファイルを作る書き方をしていない" tests_stay_in_tmpdir
