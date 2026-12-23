@@ -379,6 +379,16 @@ nightly_counts_kept_when_issue_fails() {
   test ! -s "$W/gh.log"
 }
 
+# A synced plugin's folder is named by ids, not by the plugin; its id is the name in its manifest.
+synced_plugin_named_by_manifest() {
+  setup_env
+  plugin_dir "$C/plugins/synced/org_0428358c" notes
+  fails hx doctor >"$W/out" 2>&1
+  grep -q 'plugin notes@synced' "$W/out"
+  grep -q 'claude plugin disable notes@synced' "$W/out"
+  fails grep -q 'org_0428358c@synced' "$W/out"
+}
+
 it "doctor は、install の置いていないスキルをユーザー層に見つけると、種類、場所、信頼するコマンドを1行で挙げて失敗する" unrecorded_skill_named
 it "doctor は、install の管理の一覧にあるスキルを挙げない" managed_skill_quiet
 it "doctor は、リンクのスキルを行き先と一緒に挙げ、行き先の中身の変更も知らせる" linked_skill_follows_link
@@ -402,4 +412,5 @@ it "毎晩の棚卸しは、issue を開けなかった時、前の晩の件数�
 it "trust は、Claude Code の起動したシェルの中では、何も記録しない" trust_refused_in_claude_code
 it "doctor は、名前に点を含む marketplace も挙げる" dotted_marketplace_reported
 it "ハーネスの名前を借りた別のリポジトリの marketplace のプラグインは、doctor が挙げる" borrowed_harness_name_reported
+it "claude.ai から同期したプラグインは、フォルダーの名前でなく、プラグインの定義の名前で挙げる" synced_plugin_named_by_manifest
 finish
