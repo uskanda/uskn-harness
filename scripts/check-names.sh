@@ -59,11 +59,18 @@ names() {
         if (!all) return
       }
     }
+    # A fenced block is code throughout; elsewhere, only the code spans are, so prose such as "after npm install
+    # completes" names nothing.
+    /^[ \t]*(```|~~~)/ { fence = !fence; next }
     {
-      line = $0
+      if (fence) line = $0
+      else {
+        line = ""; k = split($0, seg, "`")
+        for (j = 2; j <= k; j += 2) line = line " \001 " seg[j]
+      }
       # Quotes go; the marks that end a command become a word of their own.
       gsub(/["\047]/, "", line)
-      gsub(/[`;|&(),]/, " \001 ", line)
+      gsub(/[;|&(),]/, " \001 ", line)
       nw = split(line, w, /[ \t]+/)
       for (i = 1; i <= nw; i++) {
         a = w[i]; b = (i + 1 <= nw) ? w[i + 1] : ""; c = (i + 2 <= nw) ? w[i + 2] : ""
@@ -111,20 +118,30 @@ web=${USKN_NAMES_WEB:-https://}
 status=0
 names "$@" >"${TMPDIR:-/tmp}/uskn-names.$$"
 while read -r kind name; do
-  code=0
   case $kind in
-    npm) curl -fsS -o /dev/null --max-time 20 "$npm/$name" 2>/dev/null || code=$? ;;
-    pypi) curl -fsS -o /dev/null --max-time 20 "$pypi/$name/json" 2>/dev/null || code=$? ;;
-    # Any answer from the host means the domain exists; only a failed name lookup means it does not.
-    domain) curl -sS -o /dev/null --max-time 20 "$web$name" 2>/dev/null || code=$? ;;
+    npm) url="$npm/$name" ;;
+    pypi) url="$pypi/$name/json" ;;
+    domain) url="$web$name" ;;
   esac
-  case $kind:$code in
-    *:0 | domain:22) ;;
-    npm:22 | pypi:22 | *:6 | *:37)
-      echo "missing $kind $name"
-      status=1
-      ;;
-    *) echo "unchecked $kind $name" ;;
+  # A registry's 404, or a file a test's registry lacks, means the package does not exist; any answer from a host
+  # means the domain does. A failed name lookup counts only when a second try fails too. Anything else, such as a
+  # rate limit or a server error, is unchecked.
+  verdict=unchecked
+  for try in 1 2; do
+    code=0
+    http=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 "$url" 2>/dev/null) || code=$?
+    case $kind:$code:$http in
+      domain:0:* | *:0:000) verdict=exists ;;
+      *:0:2??) verdict=exists ;;
+      *:0:404 | *:37:*) verdict=missing ;;
+      *:6:*) verdict=missing; [ "$try" = 1 ] && { sleep 2; continue; } ;;
+      *) verdict=unchecked ;;
+    esac
+    break
+  done
+  case $verdict in
+    missing) echo "missing $kind $name"; status=1 ;;
+    unchecked) echo "unchecked $kind $name" ;;
   esac
 done <"${TMPDIR:-/tmp}/uskn-names.$$"
 rm -f "${TMPDIR:-/tmp}/uskn-names.$$"

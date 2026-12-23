@@ -72,7 +72,12 @@ while read -r kind name old url; do
   git -C "$d" -c advice.detachedHead=false checkout -q "$old" -- "$path"
   was=$(version "$d/$path")
   if [ "$new" != "$old" ]; then
-    rm -rf "${d:?}/${path:?}"
+    # Clear the old files first, so a file the new commit dropped is not read as part of it.
+    if [ "$path" = . ]; then
+      find "$d" -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+    else
+      rm -rf "${d:?}/${path:?}"
+    fi
     git -C "$d" -c advice.detachedHead=false checkout -q "$new" -- "$path"
   fi
   problems "$name" "$new" "$d/$path" "$kind" >"$work/these"
@@ -91,7 +96,12 @@ while read -r kind name old url; do
     { print }
   ' "$list" >"$work/list"
   cp "$work/list" "$list"
-  sed "s/\"$old\"/\"$new\"/" "$market" >"$work/market"
+  # Only this entry's sha: another plugin of the same repository can be pinned at the same commit.
+  awk -v n="\"name\": \"$name\"" -v from="\"sha\": \"$old\"" -v to="\"sha\": \"$new\"" '
+    index($0, "\"name\":") { mine = (index($0, n) > 0) }
+    mine && (i = index($0, from)) { $0 = substr($0, 1, i - 1) to substr($0, i + length(from)) }
+    { print }
+  ' "$market" >"$work/market"
   cp "$work/market" "$market"
   echo "update-plugins: $name $old -> $new"
   git -C "$d" log --oneline "$old..$new" -- "$path" | sed 's/^/  /'
