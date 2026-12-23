@@ -14,7 +14,7 @@
 # USKN_LOOP_MODEL names the agent's model (scripts/loop-agent.sh); name it in USKN_EVAL_KEY too.
 # USKN_LOOP_EFFORT names the agent's effort (scripts/loop-agent.sh; default: medium). An effort other than medium
 #   adds `-effort-<effort>` to the key; a key without it is a key of medium, as are the records kept before the
-#   effort was named.
+#   effort was named. The pass or fail of COMMIT at such an effort is kept apart too, as COMMIT-effort-<effort>.
 # WITHOUT is a path in the commit; the runs leave it out of the parts (README「改善のループ」).
 # USKN_EVAL_WITH is a plugin folder (it has .claude-plugin/plugin.json) that joins the commit's parts, such as a
 #   third party's plugin on trial. Its runs are kept under the key with `-with-<the plugin's name>` added, apart
@@ -33,8 +33,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 . "$here/loop-lib.sh"
 RUNS=3
 key=${USKN_EVAL_KEY:-default}
-effort=${USKN_LOOP_EFFORT:-medium}
-if [ "$effort" != medium ]; then key="$key-effort-$effort"; fi
+key="$key$(effort_suffix)"
 with=
 if [ -n "${USKN_EVAL_WITH:-}" ]; then
   [ -f "$USKN_EVAL_WITH/.claude-plugin/plugin.json" ] ||
@@ -310,10 +309,16 @@ missing_tasks() {
     done
 }
 
+# result_name COMMIT: the name of COMMIT's pass or fail and report under evals/, apart for an effort but medium.
+result_name() {
+  echo "$1$(effort_suffix)"
+}
+
 compare() {
   commit=$(commit_of "$1")
   base=$(commit_of "$2")
-  if [ ! -f "$state/evals/$commit.result" ]; then
+  result=$state/evals/$(result_name "$commit")
+  if [ ! -f "$result.result" ]; then
     tmp=$(mktemp -d "${TMPDIR:-/tmp}/uskn-compare.XXXXXX")
     trap 'rm -rf "$tmp"' EXIT
     score "$commit" 1 >"$tmp/c"
@@ -347,12 +352,12 @@ compare() {
         echo pass >"$tmp/result"
       fi
     } >"$tmp/report"
-    mv "$tmp/report" "$state/evals/$commit.report"
-    mv "$tmp/result" "$state/evals/$commit.result"
+    mv "$tmp/report" "$result.report"
+    mv "$tmp/result" "$result.result"
     rm -rf "$tmp"
   fi
-  cat "$state/evals/$commit.report"
-  [ "$(cat "$state/evals/$commit.result")" = pass ]
+  cat "$result.report"
+  [ "$(cat "$result.result")" = pass ]
 }
 
 # table BASE1 BASE2 CANDIDATE: print `task base1 base2 candidate noise verdict` per task of BASE1.
@@ -389,7 +394,7 @@ case $cmd in
     cost_table "$(set_name "$(commit_of "$2")" 1)" "$(set_name "$(commit_of "$2")" 2)" \
       "$(set_name "$(commit_of "$1")" 1 "${3:-}")"
     ;;
-  passed) [ "$(cat "$state/evals/$(commit_of "$1").result" 2>/dev/null)" = pass ] ;;
-  report) cat "$state/evals/$(commit_of "$1").report" ;;
+  passed) [ "$(cat "$state/evals/$(result_name "$(commit_of "$1")").result" 2>/dev/null)" = pass ] ;;
+  report) cat "$state/evals/$(result_name "$(commit_of "$1")").report" ;;
   *) usage ;;
 esac

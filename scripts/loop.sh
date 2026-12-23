@@ -154,9 +154,9 @@ remeasure() {
       echo "| \`$part\` | 外せない | 対象外 | - | $kept |"
       continue
     fi
-    IFS=$tab read -r detail verdict cost <<EOF
-$(left_out "$commit" "$part")
-EOF
+    # Its own command, so a set that measured nothing (eval.sh exits 4) stops the re-measurement.
+    left_out "$commit" "$part" >"$tmp/row"
+    IFS=$tab read -r detail verdict cost <"$tmp/row"
     echo "| \`$part\` | $detail | $verdict | $cost | $kept |"
     # The owner's mark keeps a part out of the proposals; it is measured all the same.
     if [ "$verdict" != 悪化 ] && [ -z "$kept" ]; then
@@ -164,9 +164,8 @@ EOF
     fi
   done <"$tmp/ledger"
   if git -C "$root" cat-file -e "$commit:plugin" 2>/dev/null; then
-    IFS=$tab read -r detail verdict cost <<EOF
-$(left_out "$commit" plugin)
-EOF
+    left_out "$commit" plugin >"$tmp/row"
+    IFS=$tab read -r detail verdict cost <"$tmp/row"
     echo
     echo "## 対照"
     echo
@@ -203,7 +202,8 @@ probe_model() {
 follow() {
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/uskn-follow.XXXXXX")
   sh "$here/eval.sh" score "$1" 1 >"$tmp/c"
-  old=$(printf '%s' "$2" | tr -c 'A-Za-z0-9.-' '_')
+  # The previous version's runs at the same effort, under the key eval.sh gave them.
+  old=$(printf '%s' "$2$(effort_suffix)" | tr -c 'A-Za-z0-9.-' '_')
   {
     echo "Claude Codeの版かモデルが、前回の実行と違う。前回：$2　今回：$USKN_EVAL_KEY"
     echo

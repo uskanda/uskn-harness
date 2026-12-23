@@ -420,6 +420,7 @@ Claude Codeの版が上がると、成り立たなくなる項目がありうる
 記録の置き場は、ループが動くcloneの `.harness/evals/` で、gitは追跡しない。実行の結果は、Claude Codeの版とモデルとeffortの組ごとに持つ。
 エージェントの起動は、effortを必ず指定する。環境変数 `USKN_LOOP_EFFORT` で決め、無いときは `medium` である。
 `medium` 以外のeffortは、記録の鍵に `-effort-<effort>` を足す。足していない鍵は `medium` の記録であり、effortを指定する前の記録もそう読む。
+`medium` 以外のeffortで比べた合否も、`medium` の合否とは別に記録する。`stable` を進める判断は、ループが使ったeffortの合否で行う。
 
 評価は、エージェントの起動ごとに、費用と時間を `.harness/evals/costs.tsv` に1行で記録する。
 1行は、タブで区切った7つの値である。順に、時刻、実行の組、課題、何回目か、費用（ドル）、時間（ミリ秒）、使ったモデルである。
