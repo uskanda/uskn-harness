@@ -14,6 +14,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 
 NAME=check-change
 EXEMPT_KINDS="refactor config generated ui-visual removal spike"
+EXEMPT_LIST=$(echo "$EXEMPT_KINDS" | sed 's/ /, /g')
 
 mode=$(conf mode report)
 case $mode in
@@ -47,7 +48,8 @@ work=$(mktemp -d "${TMPDIR:-/tmp}/uskn-change.XXXXXX")
 trap 'rm -rf "$work"' EXIT INT TERM
 : >"$work/findings"
 : >"$work/notes"
-finding() { printf '%s\t%s\n' "$1" "$2" >>"$work/findings"; }
+# finding KIND DETAIL FIX: FIX is the next step, one line an agent can copy from (docs/guide.md「4. 検証」).
+finding() { printf '%s\t%s\t%s\n' "$1" "${2:-(empty)}" "$3" >>"$work/findings"; }
 note() { printf '%s\t%s\n' "$1" "$2" >>"$work/notes"; }
 
 classify() {
@@ -107,15 +109,18 @@ while read -r line; do
     exempt=yes
     printf '%s\n' "$kind" >>"$work/exempt-kinds"
   else
-    finding bad-exempt "$line"
+    finding bad-exempt "$line" \
+      "rewrite that trailer as Test-Exempt: <kind>: <reason>, with <kind> one of $EXEMPT_LIST (the last commit: git commit --amend)"
   fi
 done <"$work/exempts"
 
 if [ "$tests_changed" = no ] && [ "$exempt" = no ]; then
   if [ "$code_changed" = yes ]; then
-    finding no-test "the code changed and no test did"
+    finding no-test "the code changed and no test did" \
+      "commit a test that fails on the base tree and passes now (git add <test> && git commit), or, if no test can show the change, add a trailer Test-Exempt: <kind>: <reason>, with <kind> one of $EXEMPT_LIST"
   else
-    finding no-test "a test was removed and no test changed"
+    finding no-test "a test was removed and no test changed" \
+      "if what the removed test covered still exists, change or add a test for it; otherwise add a trailer Test-Exempt: removal: <reason>"
   fi
 fi
 
@@ -216,11 +221,13 @@ while IFS= read -r t; do
   fi
   if run_in "$work/before" "$t"; then before=pass; else before=fail; fi
   if [ "$after" = fail ]; then
-    finding fails-after "$t"
+    finding fails-after "$t" \
+      "the test fails on the change: read its output below and fix the code; to edit the test after its red commit, ask the owner first and add a trailer Test-Amend: <reason>"
     # Keep the end of the failing run, to print under the finding.
     tail -n 20 "$work/after.log" >"$work/tail.$(wc -l <"$work/findings" | tr -d ' ')"
   elif [ "$before" = pass ]; then
-    finding passes-before "$t"
+    finding passes-before "$t" \
+      "the test passes on the base tree too, so it does not catch the change: make it check what the change does, so that it fails on the base tree"
   elif mentions_added_code "$work/after/$t"; then
     note weak-evidence "$t"
   fi
@@ -228,9 +235,10 @@ done <"$work/tests"
 
 # Report, record the counts, and decide.
 i=0
-while IFS="$(printf '\t')" read -r kind detail; do
+while IFS="$(printf '\t')" read -r kind detail fix; do
   i=$((i + 1))
   echo "finding $kind: $detail"
+  echo "  fix: $fix"
   if [ -f "$work/tail.$i" ]; then sed 's/^/  | /' "$work/tail.$i"; fi
 done <"$work/findings"
 while IFS="$(printf '\t')" read -r kind detail; do echo "note $kind: $detail"; done <"$work/notes"
