@@ -1,0 +1,343 @@
+# ハーネスを使った開発の手引き
+
+この文書は、uskn-harness を使って製品を開発する手順と、スキルの使い方をまとめる。
+ハーネスが何をするかの定めは `README.md` にあり、この文書と食い違うときは `README.md` が正しい。
+このリポジトリそのものを変えるときの規則は `AGENTS.md` にある。
+
+## 全体の流れ
+
+1. 端末を準備する（端末ごとに1回）。
+2. 製品リポジトリを準備する（リポジトリごとに1回）。
+3. 変更ごとに、計画、承認、テスト、実装、検証、PRの順に進める。
+4. ハーネスは、毎晩の改善のループで評価され、合格したコミットへ `stable` が進む。
+
+| 段階 | 誰が | 使うもの |
+|---|---|---|
+| 端末の準備 | 所有者 | `uskn-harness install`、`claude plugin` |
+| 製品リポジトリの準備 | 所有者 | `uskn-harness init`、`uskn-harness doctor` |
+| 計画 | エージェント | `/spec`、`/spec --grill`（`grilling`） |
+| 承認 | 所有者 | `/ok` |
+| テストと実装 | エージェント | `tdd`、`ui`、文章のスキル |
+| 検証 | エージェントとpre-pushのhook | `make verify` |
+| コミットとPR | エージェントか所有者 | `commit-commands`、`gitlab-mr`、gitのスキル |
+
+## 端末の準備
+
+ハーネスのcloneから、ユーザー層へ部品を置く。エージェントは `install` と `init` を実行できないので、所有者が端末で打つ。
+
+1. ハーネスをcloneする。Macでは `~/.local/share/uskn-harness` に置き、dotfilesが `stable` に合わせる。
+2. `uskn-harness install --dry-run` で差分を見て、`uskn-harness install` で書く。
+3. プラグインを入れる。
+
+```sh
+claude plugin marketplace add uskanda/uskn-harness#stable
+claude plugin install uskn-harness@uskn-harness
+```
+
+`install` が置くものは次のとおりである。
+
+| 置くもの | 置き場 |
+|---|---|
+| `dev` の設定 | `~/.claude/settings.json` |
+| `untrusted` の設定 | `~/.claude/uskn-harness/untrusted/settings.json` |
+| 共通の指示 | `~/.claude/CLAUDE.md` |
+| 外部のスキル（`grilling`） | `~/.claude/skills/grilling/` |
+| スキルが使う道具（node、textlint） | `~/.claude/uskn-harness/tools/` |
+
+プラグインを入れると、依存の `commit-commands` も一緒に入る。
+既にあるファイルとぶつかったときは、`install` が衝突として知らせ、ファイルを変えない。
+退避してから置き換えるときは、`--adopt` を付ける。
+
+`uskn-harness doctor` は、ユーザー層と今いるリポジトリを診断する。問題が無ければ何も出力しない。
+Macでは、`sandbox.failIfUnavailable` を `false` のままにしてあるので、設定の違いの1行が出続ける。これは所有者が決めたことで、害は無い。
+
+## 製品リポジトリの準備
+
+### 必須の3つ
+
+ハーネスが製品リポジトリに求めるのは、次の3つだけである。
+
+- `AGENTS.md`：エージェントへの指示。守らせる取り決めは、Hard constraintsの節に `INV-01` の形で書く。
+- `README.md`：利用者から見た振る舞い。
+- `make verify`：すべての検査を走らせる1つのコマンド。
+
+リポジトリに `CLAUDE.md` があると、Claude Codeは `AGENTS.md` を読まない。`CLAUDE.md` は置かない。
+
+### `AGENTS.md` に書くこと
+
+ブランチのモデルは、`## Branch model` の見出しの後のyamlで書く。gitのスキルとMRのスキルが、ここを読む。
+
+````markdown
+## Branch model
+
+```yaml
+default: main
+integration: develop
+qa: none
+release_tag: calver
+```
+````
+
+yamlが決めないブランチは、スキルがリモートのブランチから推定する。
+`origin/develop` があれば統合先は `develop`、無ければ既定のブランチである。
+`origin/qa` があればQAのブランチは `qa` である。
+
+mainにブランチ保護があるかも書く。自分の計画の作法（OpenSpecなど）を持つリポジトリは、`Planning convention: <名前>` の1行を書く。
+`/spec` は、その作法の置き場と書式で成果物を書く。
+
+`AGENTS.md` を書くときは、`agent-docs` のスキルが働く。
+
+### `uskn-harness init`
+
+所有者が製品リポジトリの直下で `uskn-harness init` を打つ。`init` は3つのことを尋ねる。
+
+| 問い | 「はい」のとき置くもの |
+|---|---|
+| 無人の実行を使うか | `.githooks/pre-push` と `.claude/settings.json` |
+| mainにブランチ保護があるか | 「いいえ」なら、クラウドのセッションから統合先へのpushを止めるhook |
+| 検査を使うか | 検査の写しを `scripts/harness/` に置き、`make verify` に足す行を出力する |
+
+問いは `--unattended yes --protected yes --checks yes` のように引数でも答えられる。
+`init` は既にあるファイルを上書きしない。既にある `.claude/settings.json` には、足りない設定を出力する。
+`.gitignore` が `.claude/` を無視していると、置いた `.claude/settings.json` がgitに入らないので、先に直す。
+
+`init` は、そのcloneでpre-pushのhookを有効にする。別のcloneでは、セッションの開始の時点で `.claude/settings.json` が有効にする。
+
+### `harness.conf`
+
+検査の写しを置いたリポジトリは、直下の `harness.conf` で検査の対象を宣言する。
+テストがshでないリポジトリでは、ここを書かないと検査が働かない。
+
+| 項目 | 書く場面 | 例 |
+|---|---|---|
+| `base_branch` | 統合先が `main` でない | `base_branch = develop` |
+| `mode` | 指摘で検証を失敗させる | `mode = enforce` |
+| `tests` | テストが `test/` か `tests/` の外にある | `tests = tests/*` |
+| `test_command` | テストを `sh` で実行しない | `test_command = python3 -m pytest` |
+| `test_name` | テストの名前の書き方が `it "名前"` でない | 下の例 |
+| `test_path` | 空の `HOME` で道具が見つからない（miseなど） | `test_path = dirname "$(mise which python3)"` |
+
+Pythonのテストの名前の例は次のとおりである。不変条件の番号は、`def` の行の末尾のコメントに書く。
+
+```text
+test_name = ^[[:space:]]*def (test_[A-Za-z0-9_]*(.*INV-[0-9]+)?).*$
+```
+
+最初は `mode = report` で始め、指摘が出なくなってから `enforce` に上げる。
+
+## 1つの変更の進め方
+
+### 1. 計画：`/spec`
+
+エージェントに `/spec <案>` と頼む。エージェントは、所有者だけが決められる点を決定の表にまとめ、推奨を付けて示す。
+所有者が読むのは、READMEの差分、受け入れテストの名前の一覧、決定の表の3つである。
+
+```text
+/spec CSVの出力に、列の順序を選べる設定を足す
+```
+
+所有者の決定が5つ以上あるか、戻せない影響があれば、大きな変更である。
+大きな変更では、表の前に面談をする `/spec --grill <案>` を使う。面談には外部の `grilling` スキルを使う。
+大きな変更の表は `plans/<名前>/decisions.md` に置き、小さな変更の表はコミットメッセージかPRの本文に置く。
+
+### 2. 承認：`/ok`
+
+所有者が `/ok` と打つと、承認になる。一部を推奨と変えるときは、行の番号で書く。
+
+```text
+/ok q2はB
+```
+
+`/ok` はモデルから呼べない設定にしてある。エージェントは `/ok` の前に作り始めない。
+
+### 3. テストと実装：`tdd`
+
+実装は `tdd` のスキルの順で進める。
+
+1. 振る舞いを、利用者から見た名前のテストにする。
+2. テストだけを、失敗する状態でコミットする（赤のコミット）。
+3. テストが通る最小のコードを書き、`make verify` を実行する。
+4. テストが通る状態で整理し、整理は別のコミットにする。
+
+赤のコミットの後でテストを書き換えるには、所有者の承認と `Test-Amend: <理由>` の行が要る。
+テストを足さない変更は、`Test-Exempt: <種類>: <理由>` の行を書く。
+種類は `refactor`、`config`、`generated`、`ui-visual`、`removal`、`spike` である。
+文書だけの変更には、どちらの行も要らない。
+
+これらの行は、`Co-Authored-By:` などのほかの行と空行を挟まずに続けて書く。空行があると、gitは行を認めない。
+
+画面を作るときは `ui` のスキルが、日本語の文書には `japanese-writing`、英語には `english-writing` が働く。
+
+### 4. 検証：`make verify`
+
+`make verify` は、テストが変更を捕まえていることを、変更の前の木と後の木の両方で確かめる。
+
+| 指摘 | 直し方 |
+|---|---|
+| コードを変えたのにテストを変えていない | テストを足すか、`Test-Exempt:` の行を書く |
+| 足したテストが変更の前の木でも通る | テストが変更を捕まえていない。テストを直す |
+| 足したテストが変更の後の木でも失敗する | 実装かテストの誤り。出力の末尾を読む |
+
+pre-pushのhookは、push の前に `make verify-fast`（あれば）と `make verify` を実行する。エージェントは `--no-verify` を使えない。
+
+### 5. コミット、push、PR
+
+GitHubでは、公式の `commit-commands` のコマンドを使う。名前には名前空間が付く。
+
+| コマンド | 内容 |
+|---|---|
+| `/commit-commands:commit` | 変更をコミットする |
+| `/commit-commands:commit-push-pr` | コミット、push、PRの作成をまとめて行う |
+| `/commit-commands:clean_gone` | リモートで消えたブランチを手元から消す |
+
+GitLabでは、`gitlab-mr` のスキルが `git push` のオプションでMRを作る。
+
+PRとMRは、次の条件をすべて満たすとき、draftでなくレビューできる状態で出す。
+
+- `make verify` が通る。
+- 所有者への確認点が残っていない。
+- Macでの実地の確認などの、残りの作業が無い。
+
+どれかが残るときはdraftで出し、本文の冒頭に残りを書く。残りが片付いたら、draftを外す。
+改善のループのPR（`loop/` で始まるブランチ）は、常にdraftで出す。
+
+## スキルの一覧
+
+ハーネスのプラグイン `uskn-harness` は、18のスキルを持つ。「呼べる者」が「人だけ」のスキルは、モデルが自分から使わない。
+
+### 計画と書き方
+
+| スキル | 呼べる者 | 使う場面 |
+|---|---|---|
+| `/spec` | 人とモデル | 変更を作る前に、所有者の決定を表にまとめる。`--grill` で面談から始める |
+| `/ok` | 人だけ | 所有者が決定の表を承認する。`/ok q2はB` で一部を変える |
+| `tdd` | 人とモデル | 機能を作るときと、不具合を直すとき |
+| `ui` | 人とモデル | 画面、部品、見た目を作るときと変えるとき |
+| `japanese-writing` | 人とモデル | 日本語の文書を書くとき。textlintの設定を持つ |
+| `english-writing` | 人とモデル | 英語の指示文、コメント、PRの文を書くとき |
+| `agent-docs` | 人とモデル | `AGENTS.md`、スキル、引き継ぎの文書を書くとき |
+| `gitlab-mr` | 人とモデル | GitLabでMRを作るとき |
+
+### gitの決まった手順
+
+所有者が別の端末でも同じ名前で使う手順である。ブランチは `AGENTS.md` の `## Branch model` から決める。
+
+| スキル | 呼べる者 | 内容 |
+|---|---|---|
+| `switch-base` | 人とモデル | 統合先のブランチへ移り、最新にする |
+| `sync-base` | 人とモデル | 統合先の最新を、今のブランチへマージする |
+| `rebase` | 人だけ | 基底からのコミットを、1〜5の意味のあるコミットにまとめ直す |
+| `cleanup-merged` | 人だけ | 統合済みの手元のブランチを、確かめてから消す |
+| `release` | 人だけ | 既定のブランチの先端に、CalVerのタグ（`vYY.MM.X`）を付けてリリースする |
+| `mr` | 人だけ | 今のブランチから統合先へのMRかPRを作る |
+| `mr-main` | 人だけ | 統合先から既定のブランチへのリリースのMRかPRを作る |
+| `mr-qa` | 人だけ | 今のブランチからQAのブランチへのMRかPRを作る |
+| `merge-develop` | 人だけ | `sync-base` の別名 |
+| `switch-develop-branch` | 人だけ | `switch-base` の別名 |
+
+## 外部のスキルとプラグイン
+
+### `grilling`（mattpocock/skills）
+
+`/spec --grill` の面談に使う外部のスキルである。`install` が、`versions.txt` で固定したコミットの写しを `~/.claude/skills/grilling/` に置く。
+見つからないときは、`/spec` が `uskn-harness install` を頼む。エージェントは記憶から面談をしない。
+面談の問いの番号は、ラウンドをまたいで `Q1` からの通し番号にする。
+
+### `commit-commands`（anthropics/claude-plugins-official）
+
+Anthropicの公式のプラグインで、ハーネスのプラグインの依存として入る。版は `versions.txt` とmarketplaceの両方で、上流のコミットに固定する。
+`make update-plugins` が固定を最新へ動かし、PRで出す。上流が版の番号を変えていないときは、各端末で入れ直す。
+
+```sh
+claude plugin uninstall commit-commands@uskn-harness && claude plugin install commit-commands@uskn-harness
+```
+
+### pstack（cursor/plugins、試用中）
+
+pstack は、Cursorの poteto が公開するスキルの集まりである。所有者がユーザー層に手で入れ、試用している。
+ハーネスの部品ではなく、ハーネスの評価にも入らない。評価のエージェントはユーザー層を読まないからである。
+
+| 項目 | 内容 |
+|---|---|
+| 入れ方 | `claude plugin marketplace add cursor/plugins` の後、`claude plugin install pstack@cursor-plugins` |
+| 版 | 0.15.51（Macに 2026-12-14 に入れた版）。第三者のmarketplaceは自動更新が既定で無効なので、版は勝手に動かない |
+| 中身 | スキル60とエージェント2（`pstack:poteto-agent`、`pstack:comment-sicko`） |
+| 呼び方 | 名前空間が付く。`/poteto-mode` は `/pstack:poteto-mode` と打つ |
+| 呼べる者 | `setup-pstack` のほかは、すべて人だけ。モデルが自分から使うことは無い |
+
+主に使うのは次のスキルである。
+
+| スキル | 使う場面 |
+|---|---|
+| `/pstack:poteto-mode` | 手間をかけて確かめる作業の入口。依頼を22の手順書のどれかに振り分け、ほかのスキルを呼ぶ |
+| `/pstack:poteto-help` | どのスキルを使えばよいか分からないとき |
+| `/pstack:how`、`/pstack:why`、`/pstack:teach` | 仕組みと、そう作った理由を調べるとき |
+| `/pstack:architect` | 型、関数の形、モジュールの構成を、コードの前に決めるとき |
+| `/pstack:blast-radius` | 小さく見える変更が、ほかに何を壊しうるかを調べるとき |
+| `/pstack:interrogate` | 差分を複数のモデルに壊させ、実行で証明できた指摘だけを残すとき |
+| `/pstack:arena`、`/pstack:swarm` | 同じ作業を並列で試すときと、範囲を分けて並列で調べるとき |
+| `/pstack:unslop`、`/pstack:technical-writing` | 文章からAIらしさを除くときと、技術文書を整えるとき |
+| `/pstack:benchmark-checklist` | 測った数値を報告する前に確かめるとき |
+| `/pstack:recall`、`/pstack:ketchup` | 過去の作業の文脈を戻すときと、会話の進み具合を短く知るとき |
+
+次のスキルと手順書は使わない。
+
+| 避けるもの | 理由 |
+|---|---|
+| `setup-pstack` | `~/.claude/rules/pstack-models.md` を書き、全セッションがそれを読む |
+| `reflect`、`automate-me` | `~/.claude/skills/` にスキルを書き込む |
+| `poteto-mode` の手順書 shipping、autopilot-full、autopilot-stack | 所有者に尋ねずにpushし、マージまで進める |
+| `poteto-mode` の手順書 opening-a-pr | 尋ねずにpushし、レビューできる状態のPRを英語の題で開く |
+
+`poteto-mode` は、ほかの手順書の最後に opening-a-pr を呼ぶ。ハーネスを入れたリポジトリでは、依頼の文に「PRは開かない」と書く。
+PRは、ハーネスの規則（上の「コミット、push、PR」）で出す。
+
+pstackとハーネスの規則が違うときは、製品リポジトリの `AGENTS.md` と `make verify` に従う。違う点は次のとおりである。
+
+| 点 | pstack | ハーネス |
+|---|---|---|
+| TDD | `/pstack:tdd` は、頼まれたときか安く試せるときだけ使う | `tdd` は、機能と不具合の変更の既定。赤のコミットを先に置く |
+| 計画 | `architect` と手順書で進め、人に止めて尋ねない | 所有者の決定は `/spec` の表にし、`/ok` まで作らない |
+| PR | 小さなコミット、英語の題、レビューできる状態で開く | 日本語のコミットメッセージ。残りがあればdraft |
+| マージ | 手順書が自分でマージまで進める | 所有者がマージする |
+
+試用の前後は、製品リポジトリの `.harness/outcomes.log` を、pstackを入れた時刻（2026-12-14T15:41:21Z）で分けて比べる。
+pstackを足した評価は `USKN_EVAL_WITH=<プラグインのフォルダー>` で手で回せる。結果は鍵 `-with-pstack` で別に残る。
+
+## sandboxの段階の選び方
+
+| 段階 | 選ぶ場面 | 始め方 |
+|---|---|---|
+| `dev` | ふだんの開発 | `claude` |
+| `untrusted` | 外部のリポジトリの調査、第三者のプラグインの評価 | `uskn-harness untrusted` |
+| `unattended` | 無人の実行（issueから起動する道具、クラウドのセッション） | 実行する側の設定。ハーネスは製品リポジトリの `.claude/settings.json` だけを配る |
+
+`dev` では、書き込めるのはプロジェクト、一時フォルダー、`/add-dir` で足したフォルダーだけである。
+ほかのリポジトリへの変更は、PRか引き継ぎの文書で渡す。
+一時のファイルは `$TMPDIR` の下に置く。テストも同じで、そうしないと `dev` の中で `make verify` が通らない。
+Linuxでは、sandboxの中から開発サーバーのポートを開けない。起動のコマンドは、sandboxの外で動かすコマンドとして設定に書く。
+
+## ハーネスそのものを変えるとき
+
+ハーネスの部品を変えるときも、上の進め方は同じである。加えて次のことを守る。
+
+- 配るものを足したら、`docs/parts.md` に仮説、センサー、退役の条件の1行を足す。
+- Claude Codeの挙動に頼るときは、`docs/assumptions.md` に事実、確かめた版、確かめ方を書く。
+- 外から取るものは、`versions.txt` にコミットか、版とチェックサムで固定する。
+- スキルの効果は、評価の課題（非公開の `uskn-harness-evals`）で測る。手で比べるときは `sh scripts/eval.sh compare <コミット> <基準>` を使う。
+
+毎晩04:00に、Macで改善のループ（`sh scripts/loop.sh run`）が動く。
+ループは main の新しいコミットを評価し、合格すれば `stable` を進める。利用者の端末は `stable` を追うので、合格するまで新しい部品は届かない。
+ループが出す提案は、`loop/` のブランチのdraftのPRで届く。所有者がdraftを外すことが承認である。
+夜の評価は利用上限を使うので、手で評価を回すのは04:00の5時間前より前に終える。
+
+## 困ったとき
+
+| 症状 | 確かめること |
+|---|---|
+| `/spec --grill` が面談を始めない | `~/.claude/skills/grilling/` があるか。無ければ所有者が `uskn-harness install` |
+| スキルが古い | `stable` が進んだか。進んでいれば `claude plugin update uskn-harness@uskn-harness` |
+| `AGENTS.md` が読まれない | `uskn-harness doctor`。`CLAUDE.md` があると読まれない |
+| pushが止まる | `make verify` の出力。`--no-verify` は使えない |
+| `make verify` が空の `HOME` で道具を見つけない | `harness.conf` の `test_path` |
+| `doctor` が「hookが有効でない」と出す | そのcloneで `uskn-harness init` を打つか、Claude Codeのセッションを1回始める |
