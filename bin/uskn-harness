@@ -654,8 +654,19 @@ inventory() {
         seen[id] = 1; print id "\t-\tenabled"
       }' >>"$work/plugins"
   fi
+  # A synced plugin's folder is named by ids; its id is the name in its manifest, which may lie a level or two down.
   for d in "$cfg"/plugins/synced/*; do
-    [ -d "$d" ] && printf '%s@synced\t%s\tsynced\n' "${d##*/}" "$d" >>"$work/plugins"
+    [ -d "$d" ] || continue
+    n=${d##*/}
+    m=$(find "$d" -maxdepth 4 -path '*/.claude-plugin/plugin.json' 2>/dev/null | LC_ALL=C sort | sed -n 1p)
+    if [ -n "$m" ]; then
+      _name=$(json_paths "$m" 2>/dev/null | sed -n 's/^name=//p' | sed -n 1p)
+      if [ -n "$_name" ]; then
+        n=$_name
+        d=$(dirname "$(dirname "$m")")
+      fi
+    fi
+    printf '%s@synced\t%s\tsynced\n' "$n" "$d" >>"$work/plugins"
   done
   harness_market=yes
   if [ -s "$work/markets" ] && awk -F '\t' '$1 == "uskn-harness" { f = 1 } END { exit !f }' "$work/markets" &&
