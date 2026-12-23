@@ -1,5 +1,7 @@
 #!/bin/sh
 # The parts ledger (README「部品台帳」): every part the harness ships has a row, and every row is complete.
+# The tests write Markdown with backticks, so `$` and backticks inside single quotes are meant literally.
+# shellcheck disable=SC2016
 # shellcheck source=tests/lib.sh
 . "$(dirname "$0")/lib.sh"
 
@@ -74,7 +76,23 @@ sensor_exists() {
   fails sh "$CHECK" "$d"
 }
 
+# Each trial of the version list has a row whose retirement condition holds its deadline.
+trial_has_deadline() {
+  d=$(copy_repo)
+  cp "$ROOT/versions.txt" "$d/versions.txt"
+  sh "$CHECK" "$d"
+  printf '%s\n' "trial extra 3d3c42e5aac5ba805825da76410c181273ba90b1 - 2026-12-24 - https://example.invalid/x" \
+    >>"$d/versions.txt"
+  fails sh "$CHECK" "$d"
+  printf '%s\n' '| `extra@uskn-harness` | 仮説 | `test: 台帳のセンサーの指すテストが実在しないとき、検査が失敗する` | 使わなければ外す |  |' \
+    >>"$d/docs/parts.md"
+  fails sh "$CHECK" "$d"
+  set_cell "$d" extra@uskn-harness 4 "始めた日 2026-12-24、期限 2027-01-31。使わなければ外す"
+  sh "$CHECK" "$d"
+}
+
 it "配るスキル、検査、ひな形、コマンドのどれもが、台帳に行を持つ" every_part_has_row
 it "台帳の行が、仮説、センサー、退役の条件のどれかを欠くとき、検査が失敗する" row_complete
 it "台帳のセンサーの指すテストが実在しないとき、検査が失敗する" sensor_exists
+it "版の一覧のお試しの項目はどれも、台帳に行を持ち、その退役の条件に期限の日を持つ" trial_has_deadline
 finish

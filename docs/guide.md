@@ -166,7 +166,7 @@ test_name = ^[[:space:]]*def (test_[A-Za-z0-9_]*(.*INV-[0-9]+)?).*$
 
 これらの行は、`Co-Authored-By:` などのほかの行と空行を挟まずに続けて書く。空行があると、gitは行を認めない。
 
-画面を作るときは `ui` のスキルが、日本語の文書には `japanese-writing`、英語には `english-writing` が働く。
+画面を作るときは `ui` のスキルが働き、変えた画面のファイルに `impeccable detect` をかける。指摘は直すか、残す理由をPRに1行書く。日本語の文書には `japanese-writing`、英語には `english-writing` が働く。
 
 ### 4. 検証：`make verify`
 
@@ -319,6 +319,35 @@ pstackとハーネスの規則が違うときは、製品リポジトリの `AGE
 試用の前後は、製品リポジトリの `.harness/outcomes.log` を、pstackを入れた時刻（2026-12-14T15:41:21Z）で分けて比べる。
 pstackを足した評価は `USKN_EVAL_WITH=<プラグインのフォルダー>` で手で回せる。結果は鍵 `-with-pstack` で別に残る。
 
+### `security-scan`（Anthropicの claude-security、任意）
+
+Anthropicの公式のセキュリティの検査のプラグインである。ハーネスのmarketplaceに版を固定して載せるが、ハーネスとは一緒に入らない。
+Claude Codeが第三者のmarketplaceに `claude-` で始まる名前を許さないので、項目の名前は `security-scan` にした。スキルは `/claude-security:claude-security` のように、上流の名前で呼ぶ。
+
+| 項目 | 内容 |
+|---|---|
+| 使う場面 | 公開の前と、認証や権限に触る変更の後 |
+| 入れ方 | `claude plugin install security-scan@uskn-harness --scope local --config live_view=false`。画面表示のmod（`live_view`）は切って始める |
+| 消し方 | `claude plugin uninstall security-scan@uskn-harness --scope local` |
+| 先に要る物 | Python 3.9以上 |
+| 注意 | hook（Bashのたびの検査、push後の案内など）とmodを持ったまま入る。信用できないコードは、隔離した環境（`uskn-harness untrusted` か使い捨てのVM）で調べる |
+
+## お試しの部品
+
+期限（2027-01-31）まで試す外部のプラグインである。既定では入らない。上流のhookは外して載せる。
+入れる範囲は、使うリポジトリだけにする（`--scope project` か `--scope local`）。消すときは `claude plugin uninstall <名前>@uskn-harness --scope <入れた範囲>` を打つ。
+期限を過ぎると、夜のループが残すか外すかを尋ねるissueを開く。やめる条件は `docs/parts.md` の各行にある。終わりに外すかは [issue 70](https://github.com/uskanda/uskn-harness/issues/70) で決める。
+
+| 名前 | 何に使うか | 入れ方と先に要る物 | 注意 |
+|---|---|---|---|
+| `hyperframes` | HTMLから動画を作る（字幕、ナレーション、スライド） | `claude plugin install hyperframes@uskn-harness --scope local`。書き出しにFFmpegとChrome、CLIはnpmの `hyperframes` | 既定で利用状況を送る。`HYPERFRAMES_NO_TELEMETRY=1` を環境に置いてから使う |
+| `archify` | 構成図、流れ図、シーケンス図を1枚のHTMLに描く | `claude plugin install archify@uskn-harness --scope local`。Node | 更新の通知のため、決まったURLを読む（送信はしないと上流は書く）。スキルは約29MB |
+| `graphify` | フォルダーを知識のグラフにして、関係を引く | 先に `uv tool install graphifyy==0.9.126` で版を決めて入れてから、`claude plugin install graphify@uskn-harness --scope local` | スキルは見つからないと版を決めずに `graphifyy` を入れようとするので、必ず先に入れる。上流のhookとMCPは載せていない |
+| `understand-anything` | 初めて読むリポジトリの案内、図、ツアーを作る | `claude plugin install understand-anything@uskn-harness --scope local`。Node と pnpm（初回に `pnpm install` とビルドをする） | hook 3つは外してある（`claude plugin details` の表示には名前が残る）。外した状態での動作は未確認なので、初めて使う時に、主なスキルが最後まで動くことと、`claude --debug hooks` でhookが走らないことを確かめる。更新の確認は `UA_NO_UPDATE_CHECK=1` で止まる |
+| `rederive` | エージェントの書いたコードの設計を、問われて自分で組み立て直す | `claude plugin install rederive@uskn-harness --scope local`。git、bash、python3 | hookも送信も無い |
+
+固定は、ほかの外部のプラグインと同じく `make update-plugins` で進める。上流が新しいhookのイベントかmodを足したとき、名指すパッケージやドメインが実在しないときは、固定は進まない。
+
 ## sandboxの段階の選び方
 
 | 段階 | 選ぶ場面 | 始め方 |
@@ -342,6 +371,8 @@ Linuxでは、sandboxの中から開発サーバーのポートを開けない�
 - Claude Codeの挙動に頼るときは、`docs/assumptions.md` に事実、確かめた版、確かめ方を書く。
 - 外から取るものは、`versions.txt` にコミットか、版とチェックサムで固定する。
 - スキルの効果は、評価の課題（非公開の `uskn-harness-evals`）で測る。手で比べるときは `sh scripts/eval.sh compare <コミット> <基準>` を使う。
+- 評価のエージェントのeffortは `medium` である。ほかのeffortと比べたいときは、`USKN_LOOP_EFFORT=xhigh` を付けて回す。記録は鍵 `-effort-xhigh` で別に残る。
+- 評価の課題が触れない部品（センサーが `test:` だけの部品）は、テストで確かめる。部品の測り直しでは外して測らない。
 
 毎晩04:00に、Macで改善のループ（`sh scripts/loop.sh run`）が動く。
 ループは main の新しいコミットを評価し、合格すれば `stable` を進める。利用者の端末は `stable` を追うので、合格するまで新しい部品は届かない。

@@ -5,6 +5,7 @@
 #   USKN_LOOP_STATE   where records are kept (default: .harness in that clone; git does not track it)
 #   USKN_LOOP_CLAUDE  the Claude Code command (default: claude)
 #   USKN_LOOP_BUDGET  the cost limit of one agent start, in US dollars (default: 5)
+#   USKN_LOOP_EFFORT  the agents' effort (default: medium)
 
 # shellcheck disable=SC2154
 root=${USKN_LOOP_ROOT:-$(cd "$here/.." && pwd)}
@@ -37,4 +38,10 @@ scrubbed() {
     GH_CONFIG_DIR="$_empty" "$@" || _status=$?
   rm -rf "$_empty"
   return "$_status"
+}
+
+# effort_suffix: print what the agents' effort adds to a key of the eval records: nothing for medium, so a key
+# without it, and every record kept before the effort was named, is a key of medium.
+effort_suffix() {
+  if [ "${USKN_LOOP_EFFORT:-medium}" != medium ]; then echo "-effort-$USKN_LOOP_EFFORT"; fi
 }
