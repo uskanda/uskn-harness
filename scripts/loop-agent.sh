@@ -35,6 +35,9 @@ done
 # USKN_LOOP_MODEL names the agent's model, as when the default model's usage limit is reached; without it,
 # Claude Code's default stands.
 if [ -n "${USKN_LOOP_MODEL:-}" ]; then set -- --model "$USKN_LOOP_MODEL" "$@"; fi
+# USKN_LOOP_EFFORT names the agent's effort (default: medium). It is named on every start, so a change of Claude
+# Code's default effort does not change what the evals measure; eval.sh keeps its runs apart by it.
+set -- --effort "${USKN_LOOP_EFFORT:-medium}" "$@"
 mkdir -p "$dir/.claude"
 USKN_DENY=$deny awk '
   { print }
