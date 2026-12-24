@@ -12,8 +12,8 @@
 #   doctor [--counts]               report what is missing or stale in the user layer and the repository here, and
 #                                   what came into the user layer by another way than install and is not trusted;
 #                                   --counts prints only the kinds and counts of the latter
-#   trust NAME...                   record what doctor reports under NAME as trusted, with its content's fingerprint,
-#                                   once a person at a terminal agrees
+#   trust [--yes] NAME...           record what doctor reports under NAME as trusted, with its content's fingerprint;
+#                                   it shows the list, then asks at a terminal; away from one, it records only with --yes
 #   capture [--dry-run] [--yes] [--host NAME | --no-host]
 #                                   carry what a person changed by hand in the user layer's settings and instructions
 #                                   back into this repository, as a branch cut from main and a pull request; with a
@@ -36,7 +36,7 @@ usage() {
   echo "usage: uskn-harness install [--dry-run] [--adopt] [--yes] [--host NAME | --no-host]" >&2
   echo "       uskn-harness init [--unattended yes|no] [--protected yes|no] [--checks yes|no] [--yes]" >&2
   echo "       uskn-harness doctor [--counts]" >&2
-  echo "       uskn-harness trust NAME..." >&2
+  echo "       uskn-harness trust [--yes] NAME..." >&2
   echo "       uskn-harness capture [--dry-run] [--yes] [--host NAME | --no-host]" >&2
   echo "       uskn-harness untrusted [claude arguments...]" >&2
   exit 2
@@ -741,9 +741,14 @@ user_layer_inventory() {
   findings >"$work/found"
 }
 
-# trust NAME...: record what doctor reports under each NAME, with its content's fingerprint, once a person at a
-# terminal agrees. The settings the harness ships deny an agent this command.
+# trust [--yes] NAME...: record what doctor reports under each NAME, with its content's fingerprint, once a person
+# agrees. The settings the harness ships deny an agent this command, and it refuses in a shell Claude Code started.
 trust() {
+  yes=no
+  if [ "${1:-}" = --yes ]; then
+    yes=yes
+    shift
+  fi
   [ $# -ge 1 ] || usage
   # Claude Code marks the shells it starts; a record made from one would not be a person's.
   if [ -n "${CLAUDECODE:-}" ]; then
@@ -780,19 +785,22 @@ trust() {
       awk -F '\t' -v n="$name" '$1 == n { print "  " $2 }' "$work/markets"
     fi
   done <"$work/pick"
-  if [ ! -t 0 ]; then
-    echo "trust: not at a terminal, so nothing was recorded; run it yourself at a terminal" >&2
-    exit 1
-  fi
-  printf 'trust: record these as trusted? [y/N] ' >&2
-  read -r _answer || _answer=
-  case $_answer in
-    y | Y | yes) ;;
-    *)
-      echo "trust: nothing recorded" >&2
+  # As install does: at a terminal, ask; away from one, only --yes agrees.
+  if [ "$yes" = no ]; then
+    if [ ! -t 0 ]; then
+      echo "trust: not at a terminal, so nothing was recorded; run it at a terminal, or pass --yes after reading the list above" >&2
       exit 1
-      ;;
-  esac
+    fi
+    printf 'trust: record these as trusted? [y/N] ' >&2
+    read -r _answer || _answer=
+    case $_answer in
+      y | Y | yes) ;;
+      *)
+        echo "trust: nothing recorded" >&2
+        exit 1
+        ;;
+    esac
+  fi
   _trusted=$(trusted_file)
   mkdir -p "$state"
   _today=$(date +%Y-%m-%d)
