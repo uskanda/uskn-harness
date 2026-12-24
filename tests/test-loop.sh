@@ -989,6 +989,17 @@ skill_trigger_api_error_unmeasured() {
   fails grep -q '不合格' "$w/out"
 }
 
+# A long audit result is cut to fit the issue, and the cut is marked.
+audit_cut_is_marked() {
+  w=$(trigger_world)
+  c=$(ref "$w" refs/heads/stable)
+  awk 'BEGIN { for (i = 0; i < 3000; i++) printf "finding %04d ", i }' >"$w/audit"
+  in_world "$w" sh "$LOOP" audits "$c" >"$w/report"
+  grep -q 'finding 0000' "$w/report"
+  fails grep -q 'finding 2999' "$w/report"
+  grep -q '以下を切った' "$w/report"
+}
+
 it "INV-12：ループの起動コマンドは、\`loop/\` で始まるブランチと \`stable\` の参照のほかへのpushを拒否する" push_only_loop_and_stable
 it "INV-12：ループの起動コマンドが開くPRは、draftであり、本文に評価の結果を含む" pr_is_draft_with_results
 it "INV-12：変更の無い結果は、PRではなくissueで出る" no_change_is_issue
@@ -1036,4 +1047,5 @@ it "stable のスキルの説明文が変わったとき、スキルが呼ばれ
 it "モデルが前回の実行と違うとき、追随の報告が2つの監査の結果を含み、監査の起動は編集できない" audits_on_new_model
 it "監査の結果が個人のホームフォルダーを指すとき、追随の報告はその本文を載せない" audit_keeps_home_out
 it "スキルが呼ばれるかの試験の起動がAPIの誤りで終わったとき、どの依頼も採点せず、測れなかったと書く" skill_trigger_api_error_unmeasured
+it "監査の結果が長いときは、issueに収まるように切り、切ったことを書く" audit_cut_is_marked
 finish
