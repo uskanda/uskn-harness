@@ -243,7 +243,8 @@ audits() {
     echo "$audit" >"$atmp/prompt"
     sh "$here/loop-agent.sh" "$wt" "$atmp/prompt" --disallowedTools Edit,Write,NotebookEdit,Bash \
       --settings "$atmp/settings.json" >"$atmp/out" 2>&1 || true
-    json_result "$atmp/out" | sed "s|$wt_abs|.|g; s|$wt|.|g" | head -c 20000 >"$atmp/result"
+    json_result "$atmp/out" | sed "s|$wt_abs|.|g; s|$wt|.|g" >"$atmp/full"
+    head -c 20000 "$atmp/full" >"$atmp/result"
     echo
     echo "### \`$audit\`"
     echo
@@ -255,6 +256,10 @@ audits() {
       echo "結果が個人のフォルダーを指すので、本文を載せない（$(wc -l <"$atmp/result" | tr -d ' ')行）。手で打って読む。"
     else
       cat "$atmp/result"
+      if [ "$(wc -c <"$atmp/full")" -gt 20000 ]; then
+        echo
+        echo "（issueに収まるように、ここから以下を切った。結果は全部で$(wc -c <"$atmp/full" | tr -d ' ')バイトで、載せたのは最初の20,000バイトである。全文は \`sh scripts/loop.sh audits\` を手で回して読む）"
+      fi
     fi
   done
   git -C "$root" worktree remove --force "$wt"
