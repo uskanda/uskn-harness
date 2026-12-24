@@ -972,6 +972,23 @@ audit_keeps_home_out() {
   sed -n '/^## 2つの監査/,$p' "$w/log/body" | grep -q '載せない'
 }
 
+# A run that ended with the API's error (the sign-in, the usage limit) measured nothing: no case is graded.
+skill_trigger_api_error_unmeasured() {
+  w=$(trigger_world)
+  c=$(ref "$w" refs/heads/stable)
+  sed 's/"aggregates":{"score":1}}/"arms":{"with":[{"error":"API error: 401 authentication_error"}]},"aggregates":{"score":0}}/' \
+    "$w/bin/claude" >"$w/bin/claude.new"
+  mv "$w/bin/claude.new" "$w/bin/claude"
+  chmod +x "$w/bin/claude"
+  status=0
+  in_world "$w" sh "$ROOT/scripts/skill-trigger.sh" "$c" >"$w/out" || status=$?
+  cat "$w/out"
+  test "$status" = 3
+  grep -q '測れなかった' "$w/out"
+  grep -q '401' "$w/out"
+  fails grep -q '不合格' "$w/out"
+}
+
 it "INV-12：ループの起動コマンドは、\`loop/\` で始まるブランチと \`stable\` の参照のほかへのpushを拒否する" push_only_loop_and_stable
 it "INV-12：ループの起動コマンドが開くPRは、draftであり、本文に評価の結果を含む" pr_is_draft_with_results
 it "INV-12：変更の無い結果は、PRではなくissueで出る" no_change_is_issue
@@ -1018,4 +1035,5 @@ it "モデルが前回の実行と違うとき、部品の測り直しの報告�
 it "stable のスキルの説明文が変わったとき、スキルが呼ばれるかの試験が走り、issueで出る" skill_trigger_on_new_description
 it "モデルが前回の実行と違うとき、追随の報告が2つの監査の結果を含み、監査の起動は編集できない" audits_on_new_model
 it "監査の結果が個人のホームフォルダーを指すとき、追随の報告はその本文を載せない" audit_keeps_home_out
+it "スキルが呼ばれるかの試験の起動がAPIの誤りで終わったとき、どの依頼も採点せず、測れなかったと書く" skill_trigger_api_error_unmeasured
 finish
