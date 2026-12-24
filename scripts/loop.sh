@@ -315,6 +315,8 @@ run() {
   fi
   cleanup="$state/loop/lock"
   trap 'rm -rf $cleanup' EXIT INT TERM
+  # The user layer's inventory, by kind and count alone, as an issue when a kind grew (README「ユーザー層の棚卸し」).
+  sh "$here/loop-inventory.sh" "$state/loop" "$gh" issue create --repo "$(repo_slug)" || true
 
   git -C "$root" fetch -q origin main stable
   if [ -z "${USKN_EVAL_TASKS:-}" ]; then

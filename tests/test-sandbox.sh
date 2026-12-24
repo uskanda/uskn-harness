@@ -78,6 +78,20 @@ install_init_denied() {
   done
 }
 
+trust_denied() {
+  for s in $SHIPPED; do
+    bash_denied "$s" "uskn-harness trust mine"
+    bash_denied "$s" "sh ~/src/uskn-harness/bin/uskn-harness trust pstack@cursor-plugins"
+    fails bash_denied "$s" "uskn-harness doctor --counts"
+  done
+}
+
+trust_record_edits_denied() {
+  for s in $SHIPPED; do
+    json_has "$s" 'permissions.deny[]' 'Edit(~/.claude/uskn-harness/**)' || { echo "$s lets the agent edit the records"; return 1; }
+  done
+}
+
 # A rerun outside the sandbox goes through the permission mode the person chose: no ask rule puts a prompt on every
 # one of them, and the escape hatch stays open.
 dev_unsandboxed_retry_follows_mode() {
@@ -400,6 +414,8 @@ it "INV-08：配る設定のどれも、次のセッションに残る追加の�
 it "INV-09：配る設定のどれも、設定ファイルへのエージェントの書き込みを拒否する" settings_edits_denied
 it "INV-09：配る設定のどれも、エージェントによる uskn-harness install と uskn-harness init の実行を拒否する" install_init_denied
 it "dev の設定は、sandboxを外す再実行を、毎回の確認に回す規則を持たない" dev_unsandboxed_retry_follows_mode
+it "配る設定のどれも、エージェントによる uskn-harness trust の実行を拒否し、doctor --counts は拒否しない" trust_denied
+it "配る設定のどれも、エージェントによる信頼の記録とinstallの記録の書き換えを拒否する" trust_record_edits_denied
 it "dev の設定は、接続先を制限しない" dev_network_open
 it "macOSの dev の設定は、手元のポートを開くことを許す" dev_local_binding
 it "uskn-harness untrusted の起動は、ユーザー層の設定を読み込まない" untrusted_skips_user_layer
