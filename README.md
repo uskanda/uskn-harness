@@ -407,7 +407,7 @@ modはClaude Codeの中で動き、Claudeの答えを書き換えられる。そ
 
 | 種類 | 置き場 | 挙げる条件 |
 |---|---|---|
-| `skill` | `~/.claude/skills/*`。リンクは行き先も見る | `install` の管理の一覧に無い |
+| `skill` | `~/.claude/skills/*`。リンクは行き先も見る。claude.aiから同期した物は `skills/synced/` から1つずつ、`<名前>@synced` として挙げる | `install` の管理の一覧に無い |
 | `skill-plugin` | `~/.claude/skills/*/.claude-plugin/plugin.json` | 同上。hook、mod、MCP、`bin/` の有無も書く |
 | `dev-mod` | `~/.claude/dev-mods/*/*`（セッションでClaudeが書いたmod） | 残っていれば、いつも挙げる |
 | `command`、`agent`、`rule`、`output-style` | `~/.claude/{commands,agents,rules,output-styles}` の下のファイル | `install` の管理の一覧に無い |
@@ -422,6 +422,7 @@ modはClaude Codeの中で動き、Claudeの答えを書き換えられる。そ
 `trust <名前>...` は、自分で入れた物を、中身の指紋ごと `~/.claude/uskn-harness/trusted` に記録する。
 
 - 記録は、種類、名前、中身のsha256、日付だけを持つ。以後の `doctor` は、記録に無い物と、記録の後に中身が変わった物だけを挙げる。
+- 指紋は、Claude Codeが自分のために書くファイルを数えない。modの横の型と、プラグインを使うセッションの印（`.in_use/<番号>`）である。印は、中身が決まった形のときだけ除く。
 - 固定の無いmarketplaceは、記録があれば挙げない。そこから入れたプラグインは、上流の更新で中身が変わったときに挙げる。
 - 記録の前に、対象と中身の一覧を示し、端末で人に確かめる。端末でないときは、`install` と同じく、`--yes` が無ければ何も記録しない。
 - `dev-mod` は記録できない。残すなら、自分の置き場へ写してから消す。

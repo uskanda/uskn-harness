@@ -523,11 +523,21 @@ sum_files() {
   if command -v sha256sum >/dev/null 2>&1; then sha256sum "$@"; else shasum -a 256 "$@"; fi
 }
 
-# content_files PATH: print the files of PATH by their path relative to it, links followed. The types Claude Code
-# writes beside a mod for its own version are left out, so a new Claude Code does not change a mod's content.
+# session_mark FILE: whether FILE, by its path in a plugin's folder, is the mark Claude Code writes there for a session
+# that uses the plugin, .in_use/<process id>. Its text is looked at too: code under such a name is content.
+session_mark() {
+  case ${1#.in_use/} in "$1" | *[!0-9]*) return 1 ;; esac
+  [ "$(LC_ALL=C grep -Evc '^\{"pid":[0-9]+,"procStart":"[0-9A-Za-z :]*"\}$' "$1")" = 0 ]
+}
+
+# content_files PATH: print the files of PATH by their path relative to it, links followed. What Claude Code writes
+# there for itself is left out, so a new version or a session alone does not change the content: the types beside a
+# mod, and the marks of the sessions that use a plugin.
 content_files() {
   (cd "$1" && find -L . -type f ! -name .DS_Store ! -path './.git/*' ! -path './.claude-plugin/types/*' |
-    sed 's|^\./||' | LC_ALL=C sort)
+    sed 's|^\./||' | while IFS= read -r f; do
+      session_mark "$f" || printf '%s\n' "$f"
+    done | LC_ALL=C sort)
 }
 
 # tree_sum PATH: the fingerprint of a file, or of a folder's files by their relative paths and contents.
@@ -603,6 +613,14 @@ inventory() {
     elif [ -f "$d/.claude-plugin/plugin.json" ]; then
       parts=$(plugin_parts "$d")
       item skill-plugin "$n" "$(tree_sum "$d")" "$where" "a plugin${parts:+ with $parts}" "remove $(home_path "$d")" "$d"
+    elif [ "$n" = synced ]; then
+      # The skills synced from claude.ai, in a folder per account among the files the sync keeps for itself. A skill
+      # removed by hand is downloaded again.
+      for s in "$d"/* "$d"/*/*; do
+        [ -f "$s/SKILL.md" ] || continue
+        item skill "${s##*/}@synced" "$(tree_sum "$s")" "$(home_path "$s")" "" \
+          "turn it off on claude.ai, or set syncClaudeAiSkills to false in the user settings and remove the folder" "$s"
+      done
     else
       item skill "$n" "$(tree_sum "$d")" "$where" "" "remove $(home_path "$d")" "$d"
     fi
@@ -654,19 +672,18 @@ inventory() {
         seen[id] = 1; print id "\t-\tenabled"
       }' >>"$work/plugins"
   fi
-  # A synced plugin's folder is named by ids; its id is the name in its manifest, which may lie a level or two down.
-  for d in "$cfg"/plugins/synced/*; do
-    [ -d "$d" ] || continue
-    n=${d##*/}
-    m=$(find "$d" -maxdepth 4 -path '*/.claude-plugin/plugin.json' 2>/dev/null | LC_ALL=C sort | sed -n 1p)
-    if [ -n "$m" ]; then
-      _name=$(json_paths "$m" 2>/dev/null | sed -n 's/^name=//p' | sed -n 1p)
-      if [ -n "$_name" ]; then
-        n=$_name
-        d=$(dirname "$(dirname "$m")")
+  # The plugins synced from claude.ai lie in a folder per account; a folder with a manifest is itself a plugin. A
+  # plugin's id is the name in its manifest, which its folder's name may differ from.
+  for a in "$cfg"/plugins/synced/*; do
+    if [ -f "$a/.claude-plugin/plugin.json" ]; then set -- "$a"; else set -- "$a"/*; fi
+    for d in "$@"; do
+      [ -d "$d" ] || continue
+      _name=
+      if [ -f "$d/.claude-plugin/plugin.json" ]; then
+        _name=$(json_paths "$d/.claude-plugin/plugin.json" 2>/dev/null | sed -n 's/^name=//p' | sed -n 1p)
       fi
-    fi
-    printf '%s@synced\t%s\tsynced\n' "$n" "$d" >>"$work/plugins"
+      printf '%s@synced\t%s\tsynced\n' "${_name:-${d##*/}}" "$d" >>"$work/plugins"
+    done
   done
   harness_market=yes
   if [ -s "$work/markets" ] && awk -F '\t' '$1 == "uskn-harness" { f = 1 } END { exit !f }' "$work/markets" &&
