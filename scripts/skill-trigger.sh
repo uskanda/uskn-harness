@@ -37,12 +37,23 @@ if [ ! -s "$tmp/result.json" ] || { [ "$status" != 0 ] && [ "$status" != 1 ]; };
   exit 3
 fi
 
+# A run that ended abnormally, such as on the API's error (the sign-in, the usage limit), scored 0 without being
+# graded: it says nothing of the skills, so no case is graded. A suite stopped short (partial) is the same.
+json_paths "$tmp/result.json" >"$tmp/paths"
+errors=$(sed -n 's/^cases\[\]\.arms\.with\[\]\.error=//p' "$tmp/paths" | grep -v '^null$' || true)
+partial=$(sed -n 's/^partialReason=//p' "$tmp/paths" | sed -n 1p)
+if [ -n "$errors" ] || grep -qx 'partial=true' "$tmp/paths"; then
+  count=$(printf '%s\n' "$errors" | grep -c . || true)
+  echo "- スキルが呼ばれるかの試験は測れなかった（誤りで終わった起動 ${count}件${partial:+、途中で止まった理由 ${partial}}）：$(printf '%s\n' "$errors" | sed -n 1p)"
+  exit 3
+fi
+
 # The cases in the result's order: each case object holds one name and one score, in either order.
-json_paths "$tmp/result.json" | LC_ALL=C awk '
+LC_ALL=C awk '
   /^cases\[\]\.name=/ { name = substr($0, length("cases[].name=") + 1) }
   /^cases\[\]\.aggregates\.score=/ { score = substr($0, length("cases[].aggregates.score=") + 1) }
   name != "" && score != "" { print name, score; name = ""; score = "" }
-' >"$tmp/cases"
+' "$tmp/paths" >"$tmp/cases"
 [ -s "$tmp/cases" ] || { echo "- スキルが呼ばれるかの試験の結果に、依頼が1件も無い"; exit 3; }
 
 failed=0
