@@ -829,6 +829,177 @@ compare_result_per_effort() {
   (USKN_LOOP_EFFORT=xhigh fails in_world "$w" sh "$EVAL" passed "$c")
 }
 
+# trigger_world: print a world whose plugin has two skill-trigger cases, and whose claude stand-in answers
+# `claude plugin eval` (W/log/eval: its arguments; W/no-json: it writes no result) and the two audits
+# (W/audit: the text of their result).
+trigger_world() {
+  w=$(world)
+  for c in alpha-call-1 alpha-skip-1; do
+    mkdir -p "$w/clone/plugin/evals/$c/graders"
+    printf '%s\n' '---' 'max_turns: 6' '---' '' 'Do the thing.' >"$w/clone/plugin/evals/$c/prompt.md"
+  done
+  printf '%s\n' '---' 'type: tool_used' 'tool: Skill' "input_match: '\"skill\"\\s*:\\s*\"(?:[\\w-]+:)?alpha\"'" '---' \
+    >"$w/clone/plugin/evals/alpha-call-1/graders/skill.md"
+  printf '%s\n' '---' 'type: tool_used' 'tool: Skill' "input_match: '\"skill\"\\s*:\\s*\"(?:[\\w-]+:)?alpha\"'" \
+    'min: 0' 'max: 0' '---' >"$w/clone/plugin/evals/alpha-skip-1/graders/skill.md"
+  git -C "$w/clone" add -A
+  git -C "$w/clone" commit -q -m cases
+  git -C "$w/clone" push -q origin main:main main:stable
+  git -C "$w/clone" fetch -q origin
+  {
+    sed -n 1,2p "$w/bin/claude"
+    cat <<'EOF'
+if [ "${1:-} ${2:-}" = "plugin eval" ]; then
+  printf '%s\n' "$*" >>"$W/log/eval"
+  [ ! -f "$W/no-json" ] || exit 1
+  out=
+  while [ $# -gt 0 ]; do
+    if [ "$1" = --json ]; then out=$2; fi
+    shift
+  done
+  printf '{"schemaVersion":1,"cases":[{"name":"alpha-call-1","aggregates":{"score":1}},' >"$out"
+  printf '{"name":"alpha-skip-1","aggregates":{"score":0}}],"aggregates":{"overallScore":0.5}}\n' >>"$out"
+  exit 1
+fi
+EOF
+    sed -n '3,$p' "$w/bin/claude" | sed '$d'
+    cat <<'EOF'
+case $prompt in
+  */doctor*|*/claude-api*)
+    r=$(cat "$W/audit" 2>/dev/null || echo "audit finding: an old instruction")
+    printf '{"type":"result","result":"%s","total_cost_usd":0.01,"modelUsage":{"%s":{}}}\n' "$r" "$(cat "$W/model")"
+    exit 0
+    ;;
+esac
+EOF
+    sed -n '$p' "$w/bin/claude"
+  } >"$w/bin/claude.new"
+  mv "$w/bin/claude.new" "$w/bin/claude"
+  chmod +x "$w/bin/claude"
+  echo "$w"
+}
+
+# The command runs the cases on the plugin of a commit, once each, without the baseline, kept local.
+skill_trigger_command() {
+  w=$(trigger_world)
+  c=$(ref "$w" refs/heads/stable)
+  # A case failed, so the command fails too.
+  if in_world "$w" sh "$ROOT/scripts/skill-trigger.sh" "$c" >"$w/out"; then return 1; fi
+  cat "$w/out" "$w/log/eval"
+  for a in '--runs 1' '--ablation none' '--no-publish' '--trust-plugin' '--json' '--max-cost-usd'; do
+    grep -q -- "$a" "$w/log/eval"
+  done
+  grep -q '^- `alpha-call-1`：呼ばれるべき依頼で、呼ばれた（合格）' "$w/out"
+  grep -q '^- `alpha-skip-1`：呼ばれてはいけない依頼で、呼ばれた（不合格）' "$w/out"
+  # A case the result does not hold did not run: it says so.
+  mkdir -p "$w/clone/plugin/evals/alpha-call-2/graders"
+  cp "$w/clone/plugin/evals/alpha-call-1/prompt.md" "$w/clone/plugin/evals/alpha-call-2/"
+  cp "$w/clone/plugin/evals/alpha-call-1/graders/skill.md" "$w/clone/plugin/evals/alpha-call-2/graders/"
+  git -C "$w/clone" add -A
+  git -C "$w/clone" commit -q -m more
+  status=0
+  in_world "$w" sh "$ROOT/scripts/skill-trigger.sh" HEAD >"$w/out" || status=$?
+  test "$status" = 3
+  grep -q '^- `alpha-call-2`：結果に無い' "$w/out"
+  # No result: it says so, and fails.
+  touch "$w/no-json"
+  if in_world "$w" sh "$ROOT/scripts/skill-trigger.sh" "$c" >"$w/out"; then return 1; fi
+  grep -q '動かなかった' "$w/out"
+}
+
+# On the night of a new model, the re-measurement's issue carries the skill-trigger results, one line a case.
+skill_trigger_on_new_model() {
+  w=$(trigger_world)
+  seen "$w" 2.0.0 model-old
+  in_world "$w" sh "$LOOP" run
+  test -s "$w/log/eval"
+  sed -n '/^## スキルが呼ばれるかの試験/,$p' "$w/log/body" | grep -q 'alpha-call-1'
+  # The same model and the same descriptions: the cases do not run.
+  : >"$w/log/eval"
+  in_world "$w" sh "$LOOP" run
+  fails test -s "$w/log/eval"
+}
+
+# A change of a skill's description on stable runs the cases too, and reports them in an issue of their own.
+skill_trigger_on_new_description() {
+  w=$(trigger_world)
+  seen "$w" 2.0.0 model-a
+  in_world "$w" sh "$LOOP" run
+  fails test -s "$w/log/eval"
+  sed 's/^description: .*/description: The alpha skill, put another way./' "$w/clone/plugin/skills/alpha/SKILL.md" \
+    >"$w/s" && mv "$w/s" "$w/clone/plugin/skills/alpha/SKILL.md"
+  git -C "$w/clone" commit -q -am description
+  git -C "$w/clone" push -q origin main
+  in_world "$w" sh "$LOOP" run
+  test -s "$w/log/eval"
+  grep '^issue create ' "$w/log/gh" | grep -q 'スキルが呼ばれるかの試験'
+  # Cases that did not run do not stop the loop.
+  w=$(trigger_world)
+  seen "$w" 2.0.0 model-old
+  touch "$w/no-json"
+  in_world "$w" sh "$LOOP" run
+  grep -q '動かなかった' "$w/log/body"
+}
+
+# On the night of a new model, the follow-up's issue carries the two audits; their starts cannot edit.
+audits_on_new_model() {
+  w=$(trigger_world)
+  seen "$w" 2.0.0 model-old
+  in_world "$w" sh "$LOOP" run
+  grep -q '^/doctor prompt-audit' "$w/log/prompts"
+  grep -q '^/claude-api harness-audit' "$w/log/prompts"
+  grep -- '--disallowedTools' "$w/log/args" | grep -q 'Edit'
+  grep -- '--disallowedTools' "$w/log/args" | grep -q 'Bash'
+  sed -n '/^## 2つの監査/,$p' "$w/log/body" | grep -q 'audit finding: an old instruction'
+  # A new version with the same model: the follow-up runs without the audits.
+  w=$(trigger_world)
+  seen "$w" 1.0.0 model-a
+  in_world "$w" sh "$LOOP" run
+  grep '^issue create ' "$w/log/gh" | grep -q '追随'
+  fails grep -q '^/doctor' "$w/log/prompts"
+  fails grep -q '^## 2つの監査' "$w/log/body"
+}
+
+# The issue is public: an audit's text that names the person's home folder is left out, and the issue says so.
+audit_keeps_home_out() {
+  w=$(trigger_world)
+  seen "$w" 2.0.0 model-old
+  mkdir -p "$w/home"
+  home=$(cd "$w/home" && pwd)
+  echo "stale line in $home/.claude/CLAUDE.md" >"$w/audit"
+  (HOME="$home" in_world "$w" sh "$LOOP" run)
+  fails grep -q 'CLAUDE.md' "$w/log/body"
+  sed -n '/^## 2つの監査/,$p' "$w/log/body" | grep -q '載せない'
+}
+
+# A run that ended with the API's error (the sign-in, the usage limit) measured nothing: no case is graded.
+skill_trigger_api_error_unmeasured() {
+  w=$(trigger_world)
+  c=$(ref "$w" refs/heads/stable)
+  sed 's/"aggregates":{"score":1}}/"arms":{"with":[{"error":"API error: 401 authentication_error"}]},"aggregates":{"score":0}}/' \
+    "$w/bin/claude" >"$w/bin/claude.new"
+  mv "$w/bin/claude.new" "$w/bin/claude"
+  chmod +x "$w/bin/claude"
+  status=0
+  in_world "$w" sh "$ROOT/scripts/skill-trigger.sh" "$c" >"$w/out" || status=$?
+  cat "$w/out"
+  test "$status" = 3
+  grep -q '測れなかった' "$w/out"
+  grep -q '401' "$w/out"
+  fails grep -q '不合格' "$w/out"
+}
+
+# A long audit result is cut to fit the issue, and the cut is marked.
+audit_cut_is_marked() {
+  w=$(trigger_world)
+  c=$(ref "$w" refs/heads/stable)
+  awk 'BEGIN { for (i = 0; i < 3000; i++) printf "finding %04d ", i }' >"$w/audit"
+  in_world "$w" sh "$LOOP" audits "$c" >"$w/report"
+  grep -q 'finding 0000' "$w/report"
+  fails grep -q 'finding 2999' "$w/report"
+  grep -q '以下を切った' "$w/report"
+}
+
 it "INV-12：ループの起動コマンドは、\`loop/\` で始まるブランチと \`stable\` の参照のほかへのpushを拒否する" push_only_loop_and_stable
 it "INV-12：ループの起動コマンドが開くPRは、draftであり、本文に評価の結果を含む" pr_is_draft_with_results
 it "INV-12：変更の無い結果は、PRではなくissueで出る" no_change_is_issue
@@ -870,4 +1041,11 @@ it "部品の測り直しの報告は、部品ごとの費用と時間の判定�
 it "部品を外した実行がAPIの誤りで測れなかったとき、部品の測り直しは止まり、その部品を提案に出さない" remeasure_stops_on_api_error
 it "追随のループは、前回の版の同じeffortの記録と比べる" follow_reads_same_effort
 it "ほかのeffortの評価は、medium の合否を読まず、書き換えもしない" compare_result_per_effort
+it "スキルが呼ばれるかの試験のコマンドは、コミットのプラグインで各依頼を1回、対照なしで、公開せずに回し、依頼ごとに1行で出す" skill_trigger_command
+it "モデルが前回の実行と違うとき、部品の測り直しの報告が、スキルが呼ばれるかの試験の結果を含む" skill_trigger_on_new_model
+it "stable のスキルの説明文が変わったとき、スキルが呼ばれるかの試験が走り、issueで出る" skill_trigger_on_new_description
+it "モデルが前回の実行と違うとき、追随の報告が2つの監査の結果を含み、監査の起動は編集できない" audits_on_new_model
+it "監査の結果が個人のホームフォルダーを指すとき、追随の報告はその本文を載せない" audit_keeps_home_out
+it "スキルが呼ばれるかの試験の起動がAPIの誤りで終わったとき、どの依頼も採点せず、測れなかったと書く" skill_trigger_api_error_unmeasured
+it "監査の結果が長いときは、issueに収まるように切り、切ったことを書く" audit_cut_is_marked
 finish
