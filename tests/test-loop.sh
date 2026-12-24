@@ -22,7 +22,9 @@ SHA=3d3c42e5aac5ba805825da76410c181273ba90b1
 #   W/tasks       one eval task, `answer`: the agent writes `ok` into the file `answer`
 #   W/bin         claude and gh stand-ins; W/version and W/model are what claude reports; line N of W/plan is what
 #                 the Nth eval run writes into `answer` (`ok` when the plan is shorter); `limit` there makes that
-#                 start end with the API's error instead
+#                 start end with the API's error instead, `budget` with the stop at the cost limit (and `budget`
+#                 in `answer`, a fail); W/probe, when it is there, is all the start of the model's probe prints, and
+#                 W/versions-out all the start of the version list's agent prints
 #   W/log         args, env, prompts (first lines), gh (arguments), body (the body files gh was given)
 world() {
   w=$(scratch)
@@ -68,6 +70,9 @@ env >>"$W/log/env"
 prompt=$(cat)
 printf '%s\n' "$prompt" | sed -n 1p >>"$W/log/prompts"
 case $prompt in
+  "Reply with the word ok.")
+    if [ -f "$W/probe" ]; then cat "$W/probe"; exit 1; fi
+    ;;
   *"file named answer"*)
     n=$(($(cat "$W/runs" 2>/dev/null || echo 0) + 1))
     echo "$n" >"$W/runs"
@@ -79,8 +84,14 @@ case $prompt in
       printf '"result":"You have hit your limit","total_cost_usd":0,"duration_ms":600}\n'
       exit 1
     fi
+    if [ "$a" = budget ]; then
+      printf '{"type":"result","subtype":"error_max_budget_usd","is_error":true,"total_cost_usd":5.1,'
+      printf '"duration_ms":900,"modelUsage":{"%s":{"costUSD":5.1}}}\n' "$(cat "$W/model")"
+      exit 1
+    fi
     ;;
   *versions.txt*)
+    if [ -f "$W/versions-out" ]; then cat "$W/versions-out"; exit 1; fi
     if [ -f "$W/bump" ]; then sed 's/ 2026-01-01 / 2026-12-12 /' versions.txt >v.tmp && mv v.tmp versions.txt; fi
     ;;
 esac
@@ -1000,6 +1011,92 @@ audit_cut_is_marked() {
   grep -q '以下を切った' "$w/report"
 }
 
+# The model's probe at the usage limit: the run says so, with what the start answered, and keeps all it printed.
+probe_limit_logged() {
+  w=$(world)
+  seen "$w" 2.0.0 model-a
+  echo '{"type":"result","subtype":"success","is_error":true,"api_error_status":429,"result":"You have hit your limit · resets 5am"}' >"$w/probe"
+  if in_world "$w" sh "$LOOP" run 2>"$w/err"; then return 1; fi
+  cat "$w/err"
+  grep -q 'model is unknown' "$w/err"
+  grep -q '429' "$w/err"
+  grep -q 'You have hit your limit' "$w/err"
+  fails grep -q 'signed in' "$w/err"
+  grep -q '429' "$w/clone/.harness/loop/probe.out"
+  fails test -e "$w/log/gh"
+  # A start that printed nothing: the sign-in is the likely cause.
+  : >"$w/probe"
+  if in_world "$w" sh "$LOOP" run 2>"$w/err"; then return 1; fi
+  cat "$w/err"
+  grep -q 'printed nothing; is Claude Code signed in' "$w/err"
+}
+
+# The version list's agent at the usage limit did no work: no issue, no pull request, and the next run tries again.
+versions_agent_limit_retried() {
+  w=$(world)
+  stale_entry "$w"
+  seen "$w" 2.0.0 model-a
+  echo '{"type":"result","subtype":"success","is_error":true,"api_error_status":429,"result":"You have hit your limit · resets 5am"}' >"$w/versions-out"
+  if in_world "$w" sh "$LOOP" run 2>"$w/err"; then return 1; fi
+  cat "$w/err"
+  grep -q '429' "$w/err"
+  fails test -e "$w/log/gh"
+  fails test -e "$w/clone/.harness/loop/versions-reported"
+  rm "$w/versions-out"
+  in_world "$w" sh "$LOOP" run
+  grep '^issue create ' "$w/log/gh" | grep -q '版の更新'
+}
+
+# The version list's agent stopped at its cost limit: the report says it may not have finished.
+versions_agent_budget_noted() {
+  w=$(world)
+  stale_entry "$w"
+  seen "$w" 2.0.0 model-a
+  echo '{"type":"result","subtype":"error_max_budget_usd","is_error":true,"total_cost_usd":5.2}' >"$w/versions-out"
+  in_world "$w" sh "$LOOP" run
+  grep '^issue create ' "$w/log/gh" | grep -q '版の更新'
+  grep -q '費用の上限' "$w/log/body"
+}
+
+# A run that stops after its follow-up and re-measurement issues: the next run does not open them again.
+reports_not_twice() {
+  w=$(world)
+  stale_entry "$w"
+  seen "$w" 1.0.0 model-old
+  echo '{"type":"result","subtype":"success","is_error":true,"api_error_status":429,"result":"You have hit your limit · resets 5am"}' >"$w/versions-out"
+  if in_world "$w" sh "$LOOP" run 2>"$w/err"; then return 1; fi
+  test "$(grep -c '^issue create .*追随' "$w/log/gh")" = 1
+  test "$(grep -c '^issue create .*部品の測り直し' "$w/log/gh")" = 1
+  rm "$w/versions-out"
+  in_world "$w" sh "$LOOP" run
+  test "$(grep -c '^issue create .*追随' "$w/log/gh")" = 1
+  test "$(grep -c '^issue create .*部品の測り直し' "$w/log/gh")" = 1
+  grep '^issue create ' "$w/log/gh" | grep -q '版の更新'
+  test "$(cat "$w/clone/.harness/loop/model")" = model-a
+  # A model that changes again is reported again.
+  echo model-b >"$w/model"
+  in_world "$w" sh "$LOOP" run
+  test "$(grep -c '^issue create .*部品の測り直し' "$w/log/gh")" = 2
+}
+
+# A run stopped at the cost limit is graded as it is, and the report counts it apart from the other fails.
+budget_stop_counted() {
+  w=$(world)
+  first=$(ref "$w" refs/heads/stable)
+  c=$(advance_main "$w")
+  printf '%s\n' ok budget ok >"$w/plan"
+  in_world "$w" sh "$EVAL" compare "$c" "$first" >"$w/report" || true
+  cat "$w/report"
+  grep '費用の上限' "$w/report" | grep -q "$c.default.1\` 1回"
+  # A fail that is not the cost limit is not counted.
+  w=$(world)
+  first=$(ref "$w" refs/heads/stable)
+  c=$(advance_main "$w")
+  printf '%s\n' ok ng ok >"$w/plan"
+  in_world "$w" sh "$EVAL" compare "$c" "$first" >"$w/report" || true
+  fails grep -q '費用の上限' "$w/report"
+}
+
 it "INV-12：ループの起動コマンドは、\`loop/\` で始まるブランチと \`stable\` の参照のほかへのpushを拒否する" push_only_loop_and_stable
 it "INV-12：ループの起動コマンドが開くPRは、draftであり、本文に評価の結果を含む" pr_is_draft_with_results
 it "INV-12：変更の無い結果は、PRではなくissueで出る" no_change_is_issue
@@ -1048,4 +1145,9 @@ it "モデルが前回の実行と違うとき、追随の報告が2つの監査
 it "監査の結果が個人のホームフォルダーを指すとき、追随の報告はその本文を載せない" audit_keeps_home_out
 it "スキルが呼ばれるかの試験の起動がAPIの誤りで終わったとき、どの依頼も採点せず、測れなかったと書く" skill_trigger_api_error_unmeasured
 it "監査の結果が長いときは、issueに収まるように切り、切ったことを書く" audit_cut_is_marked
+it "モデルを確かめる起動がAPIの誤りで終わったとき、ループはその誤りと返事をログに書き、出力を残す" probe_limit_logged
+it "版の更新のエージェントがAPIの誤りで終わったとき、issueもPRも出さず、次の実行でやり直す" versions_agent_limit_retried
+it "版の更新のエージェントが費用の上限で止まったとき、報告にそう書く" versions_agent_budget_noted
+it "夜の途中で止まった実行の後も、追随と部品の測り直しのissueを二重に開かない" reports_not_twice
+it "評価の報告は、費用の上限で止まった起動を、ほかの不合格と分けて数える" budget_stop_counted
 finish
