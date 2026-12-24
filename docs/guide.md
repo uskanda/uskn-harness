@@ -42,7 +42,7 @@ claude plugin install uskn-harness@uskn-harness
 | `untrusted` の設定 | `~/.claude/uskn-harness/untrusted/settings.json` |
 | 共通の指示 | `~/.claude/CLAUDE.md` |
 | 外部のスキル（`grilling`） | `~/.claude/skills/grilling/` |
-| スキルが使う道具（node、textlint） | `~/.claude/uskn-harness/tools/` |
+| スキルが使う道具（node、textlint、impeccable） | `~/.claude/uskn-harness/tools/` |
 
 プラグインを入れると、依存の `commit-commands` も一緒に入る。
 既にあるファイルとぶつかったときは、`install` が衝突として知らせ、ファイルを変えない。
@@ -51,7 +51,7 @@ claude plugin install uskn-harness@uskn-harness
 `uskn-harness doctor` は、ユーザー層と今いるリポジトリを診断する。問題が無ければ何も出力しない。
 ユーザー層に `install` の置いていないスキル、プラグイン、mod、hookがあれば、1件ずつ挙げる。自分で入れた物なら、端末で `uskn-harness trust <名前>` を打って記録する。
 記録は、中身が変わるまで挙げないための物である。同じ利用者の権限で動く悪意のあるコードは、記録も書き換えられる。
-Macでは、`sandbox.failIfUnavailable` を `false` のままにしてあるので、設定の違いの1行が出続ける。これは所有者が決めたことで、害は無い。
+`doctor` は、端末だけの値（`hosts/<端末名>/settings.json`）も重ねた設定と比べる。Macの `sandbox.failIfUnavailable` の `false` も端末だけの値なので、違いとして挙がらない。
 
 ## 製品リポジトリの準備
 
