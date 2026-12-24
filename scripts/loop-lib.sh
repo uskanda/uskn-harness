@@ -45,3 +45,36 @@ scrubbed() {
 effort_suffix() {
   if [ "${USKN_LOOP_EFFORT:-medium}" != medium ]; then echo "-effort-$USKN_LOOP_EFFORT"; fi
 }
+
+# api_error OUTPUT: print the status and the kind of the API's error the agent start's output ends with, or nothing.
+# A start at the subscription's usage limit ends so (eval.sh, loop.sh).
+api_error() {
+  LC_ALL=C awk '
+    match($0, /"api_error_status" *: *[0-9]+/) {
+      status = substr($0, RSTART, RLENGTH); sub(/^.*: */, "", status)
+      kind = ""
+      if (match($0, /"api_error" *: *"[^"]*"/) || match($0, /"api_error_type" *: *"[^"]*"/)) {
+        kind = substr($0, RSTART, RLENGTH); sub(/^[^:]*: *"/, "", kind); sub(/"$/, "", kind)
+      }
+      found = status (kind == "" ? "" : " " kind)
+    }
+    END { if (found != "") print found }
+  ' "$1"
+}
+
+# stop_reason OUTPUT: print why the agent start stopped before it finished, or nothing: `budget` when it reached
+# its cost limit (--max-budget-usd), the result's other error subtype as it is, `no result` when it printed no
+# result at all.
+stop_reason() {
+  LC_ALL=C awk '
+    /"type" *: *"result"/ {
+      seen = 1; why = ""
+      if (match($0, /"subtype" *: *"[^"]*"/)) {
+        why = substr($0, RSTART, RLENGTH); sub(/^[^:]*: *"/, "", why); sub(/"$/, "", why)
+        if (why == "success") why = ""
+        if (why == "error_max_budget_usd") why = "budget"
+      }
+    }
+    END { if (!seen) print "no result"; else if (why != "") print why }
+  ' "$1"
+}

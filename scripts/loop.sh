@@ -189,14 +189,31 @@ remeasure() {
   rm -rf "$tmp"
 }
 
-# probe_model: ask the agent for one word, and print the model that answered.
+# probe_model: ask the agent for one word, and print the model that answered. What the start printed is kept in
+# $state/loop/probe.out, so a run that learns no model can say why (probe_failure).
 probe_model() {
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/uskn-probe.XXXXXX")
   mkdir "$tmp/work"
   echo 'Reply with the word ok.' >"$tmp/prompt"
-  sh "$here/loop-agent.sh" "$tmp/work" "$tmp/prompt" >"$tmp/out" 2>/dev/null || true
-  sed -n 's/.*"modelUsage":{"\([^"]*\)".*/\1/p' "$tmp/out" | sed -n 1p
+  sh "$here/loop-agent.sh" "$tmp/work" "$tmp/prompt" >"$state/loop/probe.out" 2>&1 || true
+  sed -n 's/.*"modelUsage":{"\([^"]*\)".*/\1/p' "$state/loop/probe.out" | sed -n 1p
   rm -rf "$tmp"
+}
+
+# probe_failure: print why the probe learned no model, from what its start printed.
+probe_failure() {
+  out=$state/loop/probe.out
+  err=$(api_error "$out")
+  said=$(json_result "$out" | tr '\n' ' ' | cut -c 1-200)
+  if [ -n "$err" ]; then
+    echo "the agent's start ended with the API's error ($err${said:+: $said}); at the usage limit, the next run measures again"
+  elif [ -n "$said" ]; then
+    echo "the agent answered without naming its model: $said"
+  elif [ -s "$out" ]; then
+    echo "the agent printed no result; its last line: $(tail -n 1 "$out" | cut -c 1-200)"
+  else
+    echo "the agent printed nothing; is Claude Code signed in?"
+  fi
 }
 
 # json_result FILE: print the `result` string of the last line of JSON an agent start printed, unescaped.
@@ -348,6 +365,27 @@ EOF
   had_local=no
   [ -e "$wt/.claude/settings.local.json" ] && had_local=yes
   sh "$here/loop-agent.sh" "$wt" "$tmp/prompt" >"$tmp/agent.out" 2>&1 || true
+  # A start that ended with the API's error, or printed no result, did not do the work: nothing is reported, and
+  # the entries are not marked as reported, so the next run tries again.
+  failed=$(api_error "$tmp/agent.out")
+  if [ -z "$failed" ] && [ "$(stop_reason "$tmp/agent.out")" = "no result" ]; then failed="no result"; fi
+  if [ -n "$failed" ]; then
+    say "the agent of the version list did not run to the end ($failed); nothing reported this run"
+    git -C "$root" worktree remove --force "$wt"
+    rm -rf "$tmp"
+    return 1
+  fi
+  stopped=$(stop_reason "$tmp/agent.out")
+  if [ -n "$stopped" ]; then
+    case $stopped in
+      budget) why="費用の上限（${USKN_LOOP_BUDGET:-5}ドル）" ;;
+      *) why="誤り（$stopped）" ;;
+    esac
+    {
+      echo
+      echo "エージェントは${why}で途中で止まった。項目の更新は終わっていないかもしれない。"
+    } >>"$tmp/body"
+  fi
   if [ "$had_local" = no ]; then
     rm -f "$wt/.claude/settings.local.json"
     rmdir "$wt/.claude" 2>/dev/null || true
@@ -413,7 +451,7 @@ run() {
 
   version=$("$claude" --version | awk '{ print $1 }')
   model=$(probe_model)
-  [ -n "$model" ] || { say "the agent did not answer, so the model is unknown; is Claude Code signed in?"; return 1; }
+  [ -n "$model" ] || { say "the model is unknown: $(probe_failure) (all it printed: $state/loop/probe.out)"; return 1; }
   USKN_EVAL_KEY="$version-$model"
   export USKN_EVAL_KEY
   prev_version=$(cat "$state/loop/claude-version" 2>/dev/null || true)
@@ -445,12 +483,16 @@ run() {
     esac
   fi
 
-  if [ -n "$prev_version" ] && { [ "$version" != "$prev_version" ] || [ "$model" != "$prev_model" ]; }; then
+  # The version and the model are written at the end of the run, so a run that stops after an issue meets the
+  # same change again; what was reported is written down as soon as the issue is open, and not reported twice.
+  if [ -n "$prev_version" ] && { [ "$version" != "$prev_version" ] || [ "$model" != "$prev_model" ]; } &&
+    [ "$(cat "$state/loop/followed" 2>/dev/null || true)" != "$USKN_EVAL_KEY" ]; then
     if [ "$model" != "$prev_model" ]; then
       follow "$stable" "$prev_version-$prev_model" audit
     else
       follow "$stable" "$prev_version-$prev_model"
     fi
+    echo "$USKN_EVAL_KEY" >"$state/loop/followed"
   fi
 
   # The skill-trigger cases run on the night of a new model, and when the skills' descriptions on stable changed.
@@ -461,11 +503,14 @@ run() {
   body=$(mktemp "${TMPDIR:-/tmp}/uskn-loop-body.XXXXXX")
   cleanup="$cleanup $body"
   if [ -n "$prev_model" ] && [ "$model" != "$prev_model" ]; then
-    {
-      remeasure "$stable"
-      if [ "$has_cases" = yes ]; then trigger_section "$stable"; fi
-    } >"$body"
-    issue "部品の測り直し：モデル $model" "$body"
+    if [ "$(cat "$state/loop/remeasured" 2>/dev/null || true)" != "$model" ]; then
+      {
+        remeasure "$stable"
+        if [ "$has_cases" = yes ]; then trigger_section "$stable"; fi
+      } >"$body"
+      issue "部品の測り直し：モデル $model" "$body"
+      echo "$model" >"$state/loop/remeasured"
+    fi
   elif [ "$has_cases" = yes ] && [ -n "$prev_described" ] && [ "$described" != "$prev_described" ]; then
     {
       echo "\`stable\`（\`$stable\`）のスキルの説明文が、前回の実行と違う。"
