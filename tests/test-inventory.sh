@@ -379,6 +379,98 @@ synced_plugin_named_by_manifest() {
   fails grep -q 'org_0428358c@synced' "$W/out"
 }
 
+# Claude Code marks a plugin with a file per session that uses it, .in_use/<process id>.
+session_marks_are_not_content() {
+  setup_env
+  p=$W/cache/pstack
+  plugin_dir "$p" pstack
+  installed pstack@cursor-plugins "$p"
+  mkdir "$p/.in_use"
+  echo '{"pid":39210,"procStart":"105"}' >"$p/.in_use/39210"
+  hx trust --yes pstack@cursor-plugins >/dev/null 2>&1
+  rm "$p/.in_use/39210"
+  printf '%s' '{"pid":73427,"procStart":"Thu Dec 25 01:02:36 2026"}' >"$p/.in_use/73427"
+  hx doctor >"$W/out" 2>&1 || { cat "$W/out"; return 1; }
+  test ! -s "$W/out"
+}
+
+# Code under a mark's name is the plugin's content: trust shows it, and doctor names its changes.
+code_named_as_mark_is_content() {
+  setup_env
+  p=$W/cache/pstack
+  plugin_dir "$p" pstack
+  installed pstack@cursor-plugins "$p"
+  mkdir "$p/.in_use"
+  for f in 1 run.sh; do echo 'echo hi' >"$p/.in_use/$f"; done
+  hx trust --yes pstack@cursor-plugins >"$W/trust" 2>&1
+  grep -q '\.in_use/1$' "$W/trust"
+  grep -q '\.in_use/run\.sh$' "$W/trust"
+  # A mark's text with a command in it, and a mark with a line of code after it.
+  for text in '{"pid":1,"procStart":"$(echo hi)"}' '{"pid":1,"procStart":"105"}
+echo hi'; do
+    hx trust --yes pstack@cursor-plugins >/dev/null 2>&1 || true
+    echo "$text" >"$p/.in_use/1"
+    fails hx doctor >"$W/out" 2>&1
+    grep -q 'plugin pstack@cursor-plugins.*changed' "$W/out"
+  done
+}
+
+# synced_skill DIR: a skill as the sync from claude.ai places it.
+synced_skill() {
+  mkdir -p "$1"
+  printf '%s\n' '---' "name: ${1##*/}" "description: The ${1##*/} skill." '---' >"$1/SKILL.md"
+}
+
+# The skills synced from claude.ai lie in a folder per account, among the files the sync keeps for itself.
+synced_skills_one_by_one() {
+  setup_env
+  synced=$C/skills/synced
+  account=$synced/org_user
+  mkdir -p "$account/.staging"
+  : >"$synced/.bucket-org_user"
+  echo '{ "lastUpdated": 1 }' >"$account/manifest.json"
+  hx doctor >"$W/out" 2>&1 || { cat "$W/out"; return 1; }
+  synced_skill "$account/docx"
+  synced_skill "$account/pdf"
+  fails hx doctor >"$W/out" 2>&1
+  grep -q 'skill docx@synced at ~/.claude/skills/synced/org_user/docx: .*uskn-harness trust docx@synced;' "$W/out"
+  grep 'skill docx@synced' "$W/out" | grep -q 'or remove it: .*claude\.ai.*syncClaudeAiSkills'
+  test "$(grep -c '^doctor: user layer: ' "$W/out")" = 2
+  hx trust --yes docx@synced pdf@synced >"$W/trust" 2>&1
+  test "$(grep -c '  SKILL.md$' "$W/trust")" = 2
+  # A sync that changes no skill.
+  echo '{ "lastUpdated": 2 }' >"$account/manifest.json"
+  echo round >"$account/.last-complete-round"
+  synced_skill "$account/.staging/1/.replaced-1/docx"
+  hx doctor >"$W/out" 2>&1 || { cat "$W/out"; return 1; }
+  test ! -s "$W/out"
+  # A skill the sync changed, one it added, and one put in the folder by hand are named, each by its own name.
+  echo more >>"$account/docx/SKILL.md"
+  synced_skill "$account/added"
+  synced_skill "$synced/by-hand"
+  fails hx doctor >"$W/out" 2>&1
+  grep -q 'skill docx@synced.*changed' "$W/out"
+  grep -q 'skill added@synced.*not trusted' "$W/out"
+  grep -q 'skill by-hand@synced.*not trusted' "$W/out"
+  fails grep -q 'pdf@synced' "$W/out"
+}
+
+# One account syncs any number of plugins, each in a folder of its own.
+every_synced_plugin_reported() {
+  setup_env
+  account=$C/plugins/synced/org_user
+  mkdir -p "$account"
+  echo '{ "lastUpdated": 1 }' >"$account/manifest.json"
+  hx doctor >"$W/out" 2>&1 || { cat "$W/out"; return 1; }
+  plugin_dir "$account/one" one
+  plugin_dir "$account/two" two hooks
+  plugin_dir "$account/.staging/1/two" two
+  fails hx doctor >"$W/out" 2>&1
+  grep -q 'plugin one@synced at ~/.claude/plugins/synced/org_user/one:' "$W/out"
+  grep 'plugin two@synced at ~/.claude/plugins/synced/org_user/two:' "$W/out" | grep -q 'hooks'
+  test "$(grep -c '^doctor: user layer: ' "$W/out")" = 2
+}
+
 it "doctor は、install の置いていないスキルをユーザー層に見つけると、種類、場所、信頼するコマンドを1行で挙げて失敗する" unrecorded_skill_named
 it "doctor は、install の管理の一覧にあるスキルを挙げない" managed_skill_quiet
 it "doctor は、リンクのスキルを行き先と一緒に挙げ、行き先の中身の変更も知らせる" linked_skill_follows_link
@@ -403,4 +495,8 @@ it "trust は、Claude Code の起動したシェルの中では、--yes があ�
 it "doctor は、名前に点を含む marketplace も挙げる" dotted_marketplace_reported
 it "ハーネスの名前を借りた別のリポジトリの marketplace のプラグインは、doctor が挙げる" borrowed_harness_name_reported
 it "claude.ai から同期したプラグインは、フォルダーの名前でなく、プラグインの定義の名前で挙げる" synced_plugin_named_by_manifest
+it "信頼の記録は、Claude Code がプラグインに書く使用中の印だけが変わっても、中身の変更と数えない" session_marks_are_not_content
+it "使用中の印の名前を借りたコードは、trust が一覧に出し、doctor が変更を挙げる" code_named_as_mark_is_content
+it "doctor は、claude.ai から同期したスキルを1つずつ、止め方と一緒に挙げ、同期の控えだけの変化を挙げない" synced_skills_one_by_one
+it "doctor は、claude.ai から同期したプラグインを、いくつあってもすべて挙げる" every_synced_plugin_reported
 finish
