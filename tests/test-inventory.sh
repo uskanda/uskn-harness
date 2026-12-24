@@ -8,7 +8,7 @@
 . "$(dirname "$0")/lib.sh"
 
 H="$ROOT/bin/uskn-harness"
-# The cases play a person at a terminal, not a shell Claude Code started, which trust refuses.
+# The cases play a person, not a shell Claude Code started, which trust refuses.
 unset CLAUDECODE
 
 # setup_env: a HOME with the user layer installed, an empty version list, and a product folder P with the three
@@ -27,18 +27,6 @@ setup_env() {
 
 hx() {
   (cd "$W/p" && HOME="$W/home" USKN_HARNESS_VERSIONS="$W/versions.txt" sh "$H" "$@")
-}
-
-# at_terminal INPUT ARGS...: run the harness with ARGS at a terminal, typing INPUT.
-at_terminal() {
-  _in=$1
-  shift
-  _cmd="cd '$W/p' && HOME='$W/home' USKN_HARNESS_VERSIONS='$W/versions.txt' sh '$H' $*"
-  if script --version >/dev/null 2>&1; then
-    printf '%s\n' "$_in" | script -qec "$_cmd" /dev/null
-  else
-    printf '%s\n' "$_in" | script -q /dev/null sh -c "$_cmd"
-  fi
 }
 
 # skill NAME: a skill in the user layer's skills folder.
@@ -112,7 +100,7 @@ linked_skill_follows_link() {
   ln -s "$W/elsewhere/linked" "$C/skills/linked"
   fails hx doctor >"$W/out" 2>&1
   grep -q "skill linked.*-> $W/elsewhere/linked" "$W/out"
-  at_terminal y trust linked >/dev/null
+  hx trust --yes linked >/dev/null
   hx doctor >"$W/out" 2>&1
   # A change behind the link is a change of the skill.
   echo more >>"$W/elsewhere/linked/SKILL.md"
@@ -123,7 +111,7 @@ linked_skill_follows_link() {
 trust_silences_until_change() {
   setup_env
   skill mine
-  at_terminal y trust mine >"$W/trust" 2>&1
+  hx trust --yes mine >"$W/trust" 2>&1
   grep -q 'SKILL.md' "$W/trust"
   grep -q 'mine' "$C/uskn-harness/trusted"
   hx doctor >"$W/out" 2>&1
@@ -136,16 +124,18 @@ trust_silences_until_change() {
 trust_record_shape() {
   setup_env
   skill mine
-  at_terminal y trust mine >/dev/null 2>&1
+  hx trust --yes mine >/dev/null 2>&1
   tab=$(printf '\t')
   test "$(wc -l <"$C/uskn-harness/trusted" | tr -d ' ')" = 1
   grep -Eq "^skill${tab}mine${tab}[0-9a-f]{64}${tab}[0-9]{4}-[0-9]{2}-[0-9]{2}\$" "$C/uskn-harness/trusted"
 }
 
-trust_refused_answer_writes_nothing() {
+trust_lists_before_refusing() {
   setup_env
   skill mine
-  at_terminal n trust mine >/dev/null 2>&1 || true
+  fails hx trust mine </dev/null >"$W/out" 2>&1
+  grep -q 'skill mine' "$W/out"
+  grep -q 'SKILL.md' "$W/out"
   test ! -e "$C/uskn-harness/trusted"
 }
 
@@ -253,7 +243,7 @@ trusted_unpinned_marketplace_quiet() {
   fails hx doctor >"$W/out" 2>&1
   grep -q 'marketplace cursor-plugins' "$W/out"
   grep -q 'plugin pstack@cursor-plugins' "$W/out"
-  at_terminal y trust cursor-plugins pstack@cursor-plugins >/dev/null 2>&1
+  hx trust --yes cursor-plugins pstack@cursor-plugins >/dev/null 2>&1
   hx doctor >"$W/out" 2>&1
   test ! -s "$W/out"
   hx doctor >"$W/out" 2>&1
@@ -271,7 +261,7 @@ hooks_not_placed_reported() {
   fails hx doctor >"$W/out" 2>&1
   grep -q 'hook hooks.PreToolUse' "$W/out"
   grep -q 'hook statusLine' "$W/out"
-  at_terminal y trust hooks.PreToolUse statusLine >/dev/null 2>&1
+  hx trust --yes hooks.PreToolUse statusLine >/dev/null 2>&1
   hx doctor >"$W/out" 2>&1
   test ! -s "$W/out"
 }
@@ -328,7 +318,7 @@ nightly_issue_on_growth() {
 trust_refused_in_claude_code() {
   setup_env
   skill mine
-  (export CLAUDECODE=1 && at_terminal y trust mine) >"$W/out" 2>&1 || true
+  (export CLAUDECODE=1 && hx trust --yes mine) >"$W/out" 2>&1 || true
   test ! -e "$C/uskn-harness/trusted"
   grep -q 'Claude Code' "$W/out"
 }
@@ -394,8 +384,8 @@ it "doctor は、install の管理の一覧にあるスキルを挙げない" ma
 it "doctor は、リンクのスキルを行き先と一緒に挙げ、行き先の中身の変更も知らせる" linked_skill_follows_link
 it "trust で記録したスキルは、中身が変わるまで doctor が挙げない" trust_silences_until_change
 it "信頼の記録は、種類、名前、sha256の指紋、日付だけを持つ" trust_record_shape
-it "trust は、端末で確かめに n と答えると、何も記録しない" trust_refused_answer_writes_nothing
-it "trust は、端末でないとき、何も記録しない" trust_away_from_terminal_writes_nothing
+it "trust は、端末でなく --yes も無いとき、対象と中身の一覧を示すだけで何も記録しない" trust_lists_before_refusing
+it "trust は、端末でないとき、--yes が無ければ何も記録しない" trust_away_from_terminal_writes_nothing
 it "trust は、棚卸しに無い名前を渡されると、その名前を挙げて失敗する" trust_unknown_name_fails
 it "doctor は、スキルの置き場のプラグインを、hook、mod、MCP、bin の有無と一緒に挙げる" skills_dir_plugin_parts
 it "doctor は、セッションで書かれた mod が残っていると挙げる" dev_mods_reported
@@ -409,7 +399,7 @@ it "doctor --counts は、種類と件数だけを出し、名前と場所を出
 it "棚卸しは CLAUDE_CONFIG_DIR に従う" config_dir_followed
 it "毎晩の棚卸しは、種類の件数が前の晩より増えた時だけ、名前の無い報告を出す" nightly_issue_on_growth
 it "毎晩の棚卸しは、issue を開けなかった時、前の晩の件数を残し、次の晩にまた開く" nightly_counts_kept_when_issue_fails
-it "trust は、Claude Code の起動したシェルの中では、何も記録しない" trust_refused_in_claude_code
+it "trust は、Claude Code の起動したシェルの中では、--yes があっても何も記録しない" trust_refused_in_claude_code
 it "doctor は、名前に点を含む marketplace も挙げる" dotted_marketplace_reported
 it "ハーネスの名前を借りた別のリポジトリの marketplace のプラグインは、doctor が挙げる" borrowed_harness_name_reported
 it "claude.ai から同期したプラグインは、フォルダーの名前でなく、プラグインの定義の名前で挙げる" synced_plugin_named_by_manifest
