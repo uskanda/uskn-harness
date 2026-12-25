@@ -24,6 +24,7 @@
 #   A value the start's output does not hold is `-`.
 # A failed run is kept under evals/failed/<set of runs>/<task>-<run>/: the working folder (work), what the agent
 #   start printed (agent.out), and what the grading printed (grade.out). Nothing removes them.
+#   The report counts apart the failed runs whose start stopped at its cost limit (USKN_LOOP_BUDGET).
 # A start that ended with the API's error (its output holds an api_error_status, as at the usage limit) measured
 #   nothing: it is not graded, the set of runs is not kept, and the eval stops with exit status 4, so no pass or
 #   fail is recorded and a later eval runs that set again.
@@ -95,21 +96,6 @@ log_cost() {
       printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", now, set, task, run, cost, ms, used
     }
   ' "$4" >>"$state/evals/costs.tsv"
-}
-
-# api_error OUTPUT: print the status and the kind of the API's error the agent start's output ends with, or nothing.
-api_error() {
-  LC_ALL=C awk '
-    match($0, /"api_error_status" *: *[0-9]+/) {
-      status = substr($0, RSTART, RLENGTH); sub(/^.*: */, "", status)
-      kind = ""
-      if (match($0, /"api_error" *: *"[^"]*"/) || match($0, /"api_error_type" *: *"[^"]*"/)) {
-        kind = substr($0, RSTART, RLENGTH); sub(/^[^:]*: *"/, "", kind); sub(/"$/, "", kind)
-      }
-      found = status (kind == "" ? "" : " " kind)
-    }
-    END { if (found != "") print found }
-  ' "$1"
 }
 
 # cost_line SET...: print the report's line of the cost and the time of these sets of runs, from the cost log.
@@ -212,6 +198,19 @@ failed_line() {
     if [ -d "$state/evals/failed/$_set" ]; then kept_sets="$kept_sets${kept_sets:+、}\`$_set\`"; fi
   done
   [ -z "$kept_sets" ] || echo "- 不合格の回の作業フォルダー：記録の置き場の \`evals/failed/\` の下の${kept_sets}"
+  # A start stopped at its cost limit is graded as it is, so its fail is told apart here: it says the agent ran
+  # out of money, not that it did the task wrong.
+  budget_stops=
+  for _set in "$@"; do
+    _n=0
+    for _out in "$state/evals/failed/$_set"/*/agent.out; do
+      [ -f "$_out" ] || continue
+      if [ "$(stop_reason "$_out")" = budget ]; then _n=$((_n + 1)); fi
+    done
+    if [ "$_n" -gt 0 ]; then budget_stops="$budget_stops${budget_stops:+、}\`$_set\` ${_n}回"; fi
+  done
+  [ -z "$budget_stops" ] ||
+    echo "- 不合格のうち、費用の上限（1起動 ${USKN_LOOP_BUDGET:-5}ドル）で止まった起動：${budget_stops}。課題を誤ったのでなく、上限までに終わらなかった"
 }
 
 # run_set COMMIT WITHOUT OUT: run every task RUNS times on the parts of COMMIT, and write `task passes` to OUT.

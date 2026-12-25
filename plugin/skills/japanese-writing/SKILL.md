@@ -1,6 +1,6 @@
 ---
 name: japanese-writing
-description: Rules for writing Japanese documents (README, ADRs, commit messages, test names, plans) in plain, checkable Japanese, with the textlint settings that check them. Use when writing or revising Japanese prose.
+description: Rules for writing Japanese in plain, checkable Japanese - documents (README, ADRs, commit messages, test names, plans) and any sentence or paragraph, with the textlint settings that check them. Use whenever writing Japanese text, or rewriting, proofreading, or making Japanese text easier to read (読みやすく直す、校正、添削、言い換え), including a sentence the user pastes.
 ---
 
 # Japanese writing
