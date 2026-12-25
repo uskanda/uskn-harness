@@ -444,6 +444,171 @@ host_doctor() {
   grep -q 'user layer: ~/.claude/settings.json' "$W/out"
 }
 
+# private_env: host_env, and the private settings of this machine in $P. Neither the file nor its folder can be
+# written by the person running the test, as when an administrator placed them.
+private_env() {
+  host_env
+  mkdir "$W/private"
+  P=$W/private/settings.json
+  set_private '{
+  "permissions": { "allow": ["Bash(private-only *)"], "deny": ["Bash(private-deny *)"] },
+  "autoMode": { "allow": ["Merging in the repository hidden-name is approved"] }
+}'
+}
+
+# set_private JSON: the private settings are JSON. Their folder can be written again once the case ends, so that
+# whoever clears $TMPDIR can remove it.
+set_private() {
+  _locked="${_locked:-}
+$W/private"
+  trap unlock EXIT
+  chmod u+w "$W/private"
+  rm -f "$P"
+  printf '%s\n' "$1" >"$P"
+  chmod a-w "$P" "$W/private"
+}
+
+unlock() {
+  printf '%s\n' "$_locked" | while IFS= read -r _d; do
+    [ -z "$_d" ] || chmod -R u+w "$_d" 2>/dev/null || :
+  done
+}
+
+# pinstall ARGS...: install with the hosts folder and the private settings of private_env.
+pinstall() {
+  HOME="$W/home" USKN_HARNESS_VERSIONS="$W/versions.txt" USKN_HARNESS_HOSTS="$W/hosts" \
+    USKN_HARNESS_PRIVATE="$P" PATH="$W/bin:$PATH" sh "$H" install --yes "$@"
+}
+
+# pdoctor: doctor on the machine of private_env, from an empty folder; its output is in $W/out.
+pdoctor() {
+  _r=$(scratch)
+  (cd "$_r" && HOME="$W/home" USKN_HARNESS_VERSIONS="$W/versions.txt" USKN_HARNESS_HOSTS="$W/hosts" \
+    USKN_HARNESS_PRIVATE="$P" PATH="$W/bin:$PATH" sh "$H" doctor) >"$W/out" 2>&1 || true
+}
+
+# holds FILE SOURCE: FILE holds every value of the settings SOURCE.
+holds() {
+  json_paths "$1" | LC_ALL=C sort -u >"$W/have"
+  json_paths "$2" | LC_ALL=C sort -u >"$W/want"
+  test -z "$(LC_ALL=C comm -23 "$W/want" "$W/have")"
+}
+
+private_settings_layered() {
+  private_env
+  pinstall --host mac >"$W/out"
+  # The diff shown before writing holds the private values, and the output names their file.
+  grep -q 'private-only' "$W/out"
+  grep -qF "$P" "$W/out"
+  has_all "$(C settings.json)"
+  holds "$(C settings.json)" "$P"
+  # A second run changes nothing.
+  layer_state >"$W/before"
+  pinstall --host mac >/dev/null
+  layer_state >"$W/after"
+  cmp "$W/before" "$W/after"
+}
+
+private_without_host() {
+  private_env
+  as_host elsewhere
+  pinstall >/dev/null
+  holds "$(C settings.json)" "$ROOT/tiers/dev/settings.json"
+  holds "$(C settings.json)" "$P"
+  fails grep -q 'mac-only' "$(C settings.json)"
+}
+
+private_no_host_flag() {
+  private_env
+  as_host mac
+  pinstall >/dev/null
+  holds "$(C settings.json)" "$P"
+  private_env
+  as_host mac
+  pinstall --no-host >/dev/null
+  cmp "$(C settings.json)" "$ROOT/tiers/dev/settings.json"
+}
+
+private_keeps_denies() {
+  private_env
+  set_private '{ "permissions": { "deny": [], "allow": ["Bash(*uskn-harness install*)"] } }'
+  pinstall --host mac >/dev/null
+  json_has "$(C settings.json)" 'permissions.allow[]' 'Bash(*uskn-harness install*)'
+  for s in "$ROOT/tiers/dev/settings.json" "$W/hosts/mac/settings.json"; do
+    json_values "$s" 'permissions.deny[]' | while IFS= read -r rule; do
+      json_has "$(C settings.json)" 'permissions.deny[]' "$rule"
+    done
+  done
+}
+
+lists_are_not_replaced() {
+  # A list given another kind of value would lose every rule in it.
+  private_env
+  set_private '{ "permissions": { "deny": null } }'
+  fails pinstall --host mac >"$W/out" 2>&1
+  grep -q 'permissions.deny' "$W/out"
+  test ! -e "$(C settings.json)"
+  host_env
+  bad_host n '{ "permissions": { "deny": "none" } }'
+  fails hinstall --host n >"$W/out" 2>&1
+  grep -q 'permissions.deny' "$W/out"
+  test ! -e "$(C settings.json)"
+  host_env
+  bad_host o '{ "permissions": [] }'
+  fails hinstall --host o >"$W/out" 2>&1
+  test ! -e "$(C settings.json)"
+}
+
+private_writable_is_refused() {
+  # Root can write every file, so the check does not apply to it.
+  [ "$(id -u)" != 0 ] || return 0
+  # The file itself can be written.
+  private_env
+  as_host mac
+  chmod u+w "$P"
+  fails pinstall >"$W/out" 2>&1
+  grep -qF "$P" "$W/out"
+  test ! -e "$(C settings.json)"
+  # Its folder can be written, so the file could be replaced.
+  chmod a-w "$P"
+  chmod u+w "$W/private"
+  fails pinstall >"$W/out" 2>&1
+  test ! -e "$(C settings.json)"
+  # doctor says so, and --no-host places the common settings alone.
+  pdoctor
+  grep -qF "$P" "$W/out"
+  pinstall --no-host >/dev/null
+  cmp "$(C settings.json)" "$ROOT/tiers/dev/settings.json"
+}
+
+private_without_node() {
+  private_env
+  as_host elsewhere
+  HOME="$W/home" USKN_HARNESS_VERSIONS="$W/versions.txt" USKN_HARNESS_HOSTS="$W/hosts" \
+    USKN_HARNESS_PRIVATE="$P" USKN_HARNESS_NODE="$W/no-node" PATH="$W/bin:$PATH" \
+    sh "$H" install --yes >"$W/out" 2>&1 && return 1
+  grep -q 'node' "$W/out"
+  grep -qF "$P" "$W/out"
+  cmp "$(C settings.json)" "$ROOT/tiers/dev/settings.json"
+  # Once node is there, the next run layers the private settings over what the first one placed.
+  pinstall >/dev/null
+  holds "$(C settings.json)" "$P"
+}
+
+private_doctor() {
+  private_env
+  as_host mac
+  pinstall >/dev/null
+  # As installed, the settings are what install places.
+  pdoctor
+  fails grep -q 'user layer: ~/.claude/settings.json' "$W/out"
+  # A private value gone from the user layer is reported.
+  grep -v 'private-deny' "$(C settings.json)" >"$W/new"
+  cp "$W/new" "$(C settings.json)"
+  pdoctor
+  grep -q 'user layer: ~/.claude/settings.json' "$W/out"
+}
+
 it "INV-11：install --dry-run は、書く予定の差分を出力し、ファイルを1つも変えない" dry_run_writes_nothing
 it "INV-11：install は、書く前に差分を出力する" diff_before_write
 it "INV-11：install は、管理の印が無い既存のファイルを変えず、衝突として知らせる" conflict_left_alone
@@ -465,6 +630,14 @@ it "INV-08：端末の設定だけは、作業フォルダーの外への書き�
 it "INV-09：端末の設定を重ねても、共通の設定の deny の規則はすべて残る" host_keeps_denies
 it "install は、node が無いとき、共通の設定だけを置いて失敗し、次の実行で端末の設定を重ねる" host_without_node
 it "doctor は、ホスト名と同じ名前の端末の設定も含めて、ユーザー層の設定を比べる" host_doctor
+it "install は、端末にある非公開の設定を、共通の設定と端末の設定の上に重ね、書く前に差分とファイルの名前を出力する" private_settings_layered
+it "install は、端末の設定が無い端末でも、非公開の設定があれば共通の設定に重ねる" private_without_host
+it "install --no-host は、非公開の設定があっても、共通の設定だけを置く" private_no_host_flag
+it "INV-09：非公開の設定を重ねても、共通の設定と端末の設定の deny の規則はすべて残る" private_keeps_denies
+it "INV-09：端末の設定か非公開の設定が、一覧やオブジェクトをほかの種類の値で置き換えるとき、install は何も書かずに失敗する" lists_are_not_replaced
+it "INV-09：install は、実行する人が書ける非公開の設定を重ねず、何も書かずに失敗し、doctor はそれを知らせる" private_writable_is_refused
+it "install は、node が無いとき、非公開の設定を重ねずに失敗し、次の実行で重ねる" private_without_node
+it "doctor は、非公開の設定も含めて、ユーザー層の設定を比べる" private_doctor
 it "install を2回続けて実行すると、2回目は何も変えない" second_run_changes_nothing
 it "install は、dev の設定、untrusted の設定、共通の指示、版の一覧にある外部のスキルを置く" places_everything
 it "install は、版の一覧と違う版の道具を入れない" only_listed_versions
