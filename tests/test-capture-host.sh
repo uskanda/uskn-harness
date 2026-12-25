@@ -91,7 +91,116 @@ no_host_goes_to_common() {
   on_branch hosts/probe/settings.json | json_true '!s.permissions.allow.includes("Bash(added-here *)")'
 }
 
+# set_private JSON: the private settings of this machine, in $P, are JSON. Neither the file nor its folder can
+# be written by the person running the test, as when an administrator placed them. The folder can be written
+# again once the case ends, so that whoever clears $TMPDIR can remove it.
+set_private() {
+  P=$W/private/settings.json
+  _locked="${_locked:-}
+$W/private"
+  trap unlock EXIT
+  mkdir -p "$W/private"
+  chmod u+w "$W/private"
+  rm -f "$P"
+  printf '%s\n' "$1" >"$P"
+  chmod a-w "$P" "$W/private"
+}
+
+unlock() {
+  printf '%s\n' "$_locked" | while IFS= read -r _d; do
+    [ -z "$_d" ] || chmod -R u+w "$_d" 2>/dev/null || :
+  done
+}
+
+# with_private: private settings, layered over the user layer as install layers them. One of their rules is a
+# rule of the common settings too.
+with_private() {
+  set_private '{
+  "permissions": { "allow": ["Bash(private-only *)"], "deny": ["Bash(*uskn-harness init*)"] },
+  "autoMode": { "allow": ["Merging in the repository hidden-name is approved"] }
+}'
+  node "$W/harness/scripts/merge-settings.js" "$C/settings.json" "$P" private >"$W/merged"
+  cp "$W/merged" "$C/settings.json"
+}
+
+# pcapture ARGS...: capture on a machine whose private settings are $P.
+pcapture() {
+  (cd "$W/harness" && HOME="$W/home" USKN_HARNESS_PRIVATE="$P" PATH="$W/bin:$PATH" \
+    sh bin/uskn-harness capture "$@")
+}
+
+# no_private FILE...: no FILE holds a value that only the private settings hold.
+no_private() {
+  fails grep -q -e 'private-only' -e 'hidden-name' "$@"
+}
+
+private_values_are_not_changes() {
+  setup_env
+  with_private
+  pcapture --host probe --yes >"$W/out" 2>&1
+  grep -q 'nothing to carry' "$W/out"
+  test -z "$(pushed_branch)"
+  # Without the host, the host's values are changes, and the private ones still are not.
+  pcapture --no-host --dry-run >"$W/out" 2>&1
+  grep -q 'host-only' "$W/out"
+  no_private "$W/out"
+}
+
+private_values_stay_out_of_the_branch() {
+  setup_env
+  with_private
+  # By hand: one private rule removed, one rule added, and a key added beside a private one.
+  edit_settings 's.permissions.allow = s.permissions.allow.filter((r) => r !== "Bash(private-only *)"); s.permissions.allow.push("Bash(added-here *)"); s.autoMode.environment = (s.autoMode.environment || []).concat(["Added by hand"]);'
+  pcapture --host probe --yes >"$W/out" 2>&1
+  on_branch hosts/probe/settings.json | json_true 's.permissions.allow.includes("Bash(added-here *)")'
+  on_branch hosts/probe/settings.json | json_true 's.autoMode.environment.includes("Added by hand")'
+  on_branch hosts/probe/settings.json >"$W/host.json"
+  on_branch tiers/dev/settings.json >"$W/dev.json"
+  git -C "$W/origin.git" log -1 --format=%B "$(pushed_branch)" >"$W/message"
+  no_private "$W/out" "$W/host.json" "$W/dev.json" "$W/message"
+}
+
+shared_rule_removed_by_hand_is_carried() {
+  setup_env
+  with_private
+  # The private settings hold this rule of the common settings too; removing it by hand is still a change.
+  edit_settings 's.permissions.deny = s.permissions.deny.filter((r) => r !== "Bash(*uskn-harness init*)");'
+  pcapture --host probe --yes >"$W/out" 2>&1
+  on_branch tiers/dev/settings.json | json_true '!s.permissions.deny.includes("Bash(*uskn-harness init*)")'
+  no_private "$W/out"
+}
+
+# pinstall: a person's install on this machine, with its private settings.
+pinstall() {
+  : >"$W/versions.txt"
+  (cd "$W/harness" && HOME="$W/home" USKN_HARNESS_VERSIONS="$W/versions.txt" USKN_HARNESS_PRIVATE="$P" \
+    PATH="$W/bin:$PATH" sh bin/uskn-harness install --yes --host probe)
+}
+
+values_once_private_are_not_carried() {
+  setup_env
+  set_private '{ "permissions": { "allow": ["Bash(private-only *)"] }, "env": { "HIDDEN": "hidden-name" } }'
+  pinstall >/dev/null
+  json_true 's.permissions.allow.includes("Bash(private-only *)") && s.env.HIDDEN === "hidden-name"' <"$C/settings.json"
+  # The values leave the private settings; install keeps what the user layer holds, so they stay there.
+  set_private '{ "permissions": { "allow": ["Bash(other-private *)"] } }'
+  pcapture --host probe --yes >"$W/out" 2>&1
+  grep -q 'nothing to carry' "$W/out"
+  no_private "$W/out"
+  # Nor once the private settings are gone.
+  chmod u+w "$W/private"
+  rm -f "$P"
+  pcapture --host probe --yes >"$W/out" 2>&1
+  grep -q 'nothing to carry' "$W/out"
+  no_private "$W/out"
+  test -z "$(pushed_branch)"
+}
+
 it "capture は、端末の設定を重ねた値を、手で変えたものとみなさない" host_values_are_not_changes
 it "capture は、端末の設定があるとき、手で足した設定を端末の設定へ、手で消した規則を共通の設定から取り込む" additions_go_to_host
 it "capture --no-host は、手で足した設定を共通の設定へ取り込む" no_host_goes_to_common
+it "capture は、非公開の設定が持つ値を、--no-host でも、手で変えたものとみなさない" private_values_are_not_changes
+it "capture は、非公開の設定の値を手で消しても、その値をブランチにもコミットの文にも書かず、手で足した値だけを取り込む" private_values_stay_out_of_the_branch
+it "capture は、共通の設定と非公開の設定の両方にある規則を手で消したとき、共通の設定から消す" shared_rule_removed_by_hand_is_carried
+it "capture は、install が重ねた非公開の設定の値を、その値が非公開の設定から消えた後も取り込まない" values_once_private_are_not_carried
 finish

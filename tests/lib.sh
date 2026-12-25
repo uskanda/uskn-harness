@@ -4,6 +4,10 @@
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 export ROOT
+# The private settings of the machine the tests run on stay out of every case: this names a file that does not
+# exist. A case about private settings names its own.
+USKN_HARNESS_PRIVATE=${TMPDIR:-/tmp}/uskn-test-no-private-settings.json
+export USKN_HARNESS_PRIVATE
 _failures=0
 _log=$(mktemp "${TMPDIR:-/tmp}/uskn-test-log.XXXXXX")
 
