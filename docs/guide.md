@@ -48,6 +48,9 @@ claude plugin install uskn-harness@uskn-harness
 既にあるファイルとぶつかったときは、`install` が衝突として知らせ、ファイルを変えない。
 退避してから置き換えるときは、`--adopt` を付ける。
 
+mainが進んだ後は、端末で `uskn-harness update` を打つ。cloneへ最新のmainを取り込み、`install`、プラグインの更新、`doctor` の挙げる物の `trust` を続けて行う。
+`install` と `trust` は、それぞれ書く前に `[y/N]` で確かめる。`--yes` を付けると `install` の問いを省けるが、`trust` は省けない。
+
 `uskn-harness doctor` は、ユーザー層と今いるリポジトリを診断する。問題が無ければ何も出力しない。
 ユーザー層に `install` の置いていないスキル、プラグイン、mod、hookがあれば、1件ずつ挙げる。自分で入れた物なら、端末で `uskn-harness trust <名前>` を打って記録する。
 記録は、中身が変わるまで挙げないための物である。同じ利用者の権限で動く悪意のあるコードは、記録も書き換えられる。
@@ -388,7 +391,7 @@ Linuxでは、sandboxの中から開発サーバーのポートを開けない�
 | 症状 | 確かめること |
 |---|---|
 | `/spec --grill` が面談を始めない | `~/.claude/skills/grilling/` があるか。無ければ所有者が `uskn-harness install` |
-| スキルが古い | `stable` が進んだか。進んでいれば `claude plugin update uskn-harness@uskn-harness` |
+| スキルが古い | `stable` が進んだか。進んでいれば `uskn-harness update` |
 | `AGENTS.md` が読まれない | `uskn-harness doctor`。`CLAUDE.md` があると読まれない |
 | pushが止まる | `make verify` の出力。`--no-verify` は使えない |
 | `make verify` が空の `HOME` で道具を見つけない | `harness.conf` の `test_path` |

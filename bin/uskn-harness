@@ -20,6 +20,10 @@
 #                                   carry what a person changed by hand in the user layer's settings and instructions
 #                                   back into this repository, as a branch cut from main and a pull request; with a
 #                                   host, as install picks it, settings it adds go to that host's settings
+#   update [--yes]                  pull the latest main into this clone, then install, update the harness's marketplace
+#                                   and plugin (claude plugin marketplace update / plugin update), and trust what
+#                                   doctor reports; --yes answers install's question alone, and trust always asks at a
+#                                   terminal
 #   untrusted [claude arguments...] start Claude Code in the `untrusted` sandbox tier
 # USKN_HARNESS_VERSIONS names another version list (for tests); the default is the clone's versions.txt.
 # USKN_HARNESS_HOSTS names another folder of host settings, USKN_HARNESS_PRIVATE another file of private settings,
@@ -46,6 +50,7 @@ usage() {
   echo "       uskn-harness doctor [--counts]" >&2
   echo "       uskn-harness trust [--yes] NAME..." >&2
   echo "       uskn-harness capture [--dry-run] [--yes] [--host NAME | --no-host]" >&2
+  echo "       uskn-harness update [--yes]" >&2
   echo "       uskn-harness untrusted [claude arguments...]" >&2
   exit 2
 }
@@ -1235,6 +1240,85 @@ capture() {
   fi
 }
 
+# update: what a person types after main moves, in one run: pull the latest main into this clone, then install,
+# update the harness's marketplace and plugin, and trust what doctor reports. --yes answers install's question
+# alone: whether to trust what came into the user layer by another way is a person's call, so trust always asks at
+# a terminal, and away from one the run ends by naming the command. The settings the harness ship deny an agent
+# this command, as they deny install and trust, and it refuses in a shell Claude Code started.
+update() {
+  yes=no
+  case $#:${1:-} in
+    0:) ;;
+    1:--yes) yes=yes ;;
+    *) usage ;;
+  esac
+  if [ -n "${CLAUDECODE:-}" ]; then
+    echo "update: refusing to run in a shell Claude Code started; run it yourself at a terminal" >&2
+    exit 1
+  fi
+  if [ "${USKN_HARNESS_UPDATE_PULLED:-}" != yes ]; then
+    _branch=$(git -C "$root" symbolic-ref --short -q HEAD || true)
+    if [ "$_branch" != main ]; then
+      echo "update: the clone at $root is on ${_branch:-a detached HEAD}, not main; nothing pulled or written (git -C $root switch main)" >&2
+      exit 1
+    fi
+    if ! git -C "$root" diff --quiet HEAD --; then
+      echo "update: the clone at $root has uncommitted changes; nothing pulled or written (commit or stash them)" >&2
+      exit 1
+    fi
+    if ! git -C "$root" pull -q --ff-only origin main; then
+      echo "update: could not pull main into $root; nothing written" >&2
+      exit 1
+    fi
+    echo "update: the clone is at $(git -C "$root" log -1 --format='%h %s')"
+    # The rest runs from the version just pulled, which may have changed this command too.
+    USKN_HARNESS_UPDATE_PULLED=yes exec sh "$root/bin/uskn-harness" update "$@"
+  fi
+  unset USKN_HARNESS_UPDATE_PULLED
+
+  echo "update: install"
+  if [ "$yes" = yes ]; then
+    (install --yes) || _ok=no
+  else
+    (install) || _ok=no
+  fi
+  if [ "${_ok:-yes}" = no ]; then
+    echo "update: install did not finish (see above), so the plugin was not updated; run uskn-harness update again once it can" >&2
+    exit 1
+  fi
+
+  echo "update: the harness's marketplace and plugin"
+  if ! command -v claude >/dev/null 2>&1; then
+    echo "update: claude is not on PATH, so the plugin was not updated" >&2
+    exit 1
+  fi
+  claude plugin marketplace update uskn-harness
+  claude plugin update uskn-harness@uskn-harness
+
+  echo "update: what doctor reports to trust"
+  _names=$(
+    new_work
+    user_layer_inventory
+    awk -F '\t' '$1 != "dev-mod" { print $2 }' "$work/found"
+  )
+  if [ -z "$_names" ]; then
+    echo "update: nothing to trust"
+    return 0
+  fi
+  _list=$(printf '%s\n' "$_names" | tr '\n' ' ' | sed 's/ $//')
+  if [ ! -t 0 ]; then
+    echo "update: not at a terminal, so nothing was trusted; read uskn-harness doctor's list, then run: uskn-harness trust $_list" >&2
+    exit 1
+  fi
+  _ifs=$IFS
+  IFS='
+'
+  # shellcheck disable=SC2086
+  set -- $_names
+  IFS=$_ifs
+  (trust "$@")
+}
+
 untrusted() {
   # The tier's settings are read from this clone; start only when they are the committed ones, so an edit left in
   # the working tree cannot loosen the session unnoticed.
@@ -1273,5 +1357,6 @@ case $cmd in
   trust) trust "$@" ;;
   untrusted) untrusted "$@" ;;
   capture) capture "$@" ;;
+  update) update "$@" ;;
   *) usage ;;
 esac
