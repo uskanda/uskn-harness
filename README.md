@@ -289,7 +289,7 @@ PRとMRは、`make verify` が通り、所有者への確認点と残りの作�
 改善のループのPRは、この規則の対象でなく、常にdraftで出す。
 面談のスキルは、外部の `mattpocock/skills` の `grilling` を、版を固定して参照する。
 プラグインは `plugin/` に置く。このリポジトリがmarketplaceを兼ねる。
-利用者は `claude plugin marketplace add uskanda/uskn-harness#stable` で、`stable` の参照を追う。
+所有者の端末は `claude plugin marketplace add uskanda/uskn-harness#main` で、`main` の参照を追う。評価を通った版だけを使う端末は、`#stable` で登録する。
 
 ### 外部のスキルとプラグイン
 
@@ -352,7 +352,7 @@ Claude Codeのユーザー層の設定は `~/.claude/settings.json` の1つだ�
 - 端末の設定でも、sandboxの外で動かすコマンド（`excludedCommands`）を、確認なしの許可の一覧に入れない。git は別名で任意のコマンドを起動できるので、確認なしにsandboxの外で動いてしまう。
 - 端末の設定でも、すべてのUnixソケットへの接続（`allowAllUnixSockets`）を許さない。Dockerのソケットに届くと、端末を操作できる。要るソケットだけを `allowUnixSockets` に並べる（macOSだけで効く）。
 - effort は、最上位の `effortLevel` ではなく、モデルごとの `modelSettings` に書く。ユーザー層の最上位の `effortLevel` は、Opus 5.5 以降のモデルで無視される。
-- ハーネスのプラグインは、`stable` の参照で追う。
+- ハーネスのプラグインは、`main` の参照で追う。dotfilesも、cloneとmarketplaceを `main` に合わせる。
 
 公開できない値は、このリポジトリに書かず、端末の非公開の設定 `/usr/local/etc/uskn-harness/settings.json` に置く。
 非公開のリポジトリの名前や、LANのアドレスが、これに当たる。
@@ -400,6 +400,18 @@ Claude Codeのユーザー層の設定は `~/.claude/settings.json` の1つだ�
 - ユーザー層に、`install` の置いていない物があり、信頼の記録にも無い（下の「ユーザー層の棚卸し」）。
 
 `untrusted` は、`untrusted` の段階でClaude Codeを起動する。
+
+`update` は、mainが進んだ後に端末で打つ手順を、1回で行う。
+
+- cloneに、originの最新のmainを早送りで取り込む。dotfilesが合わせたようにdetachedのときは、mainへ切り替えてから取り込む。
+- 次のときは、何も取り込まず、何も書かない。cloneがmain以外のブランチにある。コミットしていない変更がある。ローカルのmainが、originのmainの持たないコミットを持つ。
+- 残りは、取り込んだ後の版の `uskn-harness` で行う。順に、`install`、marketplaceの更新、プラグインの更新、`doctor` の挙げる物の `trust` である。
+- 前の段が終わらなければ、次へ進まない。
+- marketplaceの更新は `claude plugin marketplace update uskn-harness` で行う。
+- プラグインの更新は `claude plugin update uskn-harness@uskn-harness` で行う。
+- `--yes` は、`install` の問いにだけ答える。`trust` は、いつも端末で人に確かめる。端末でないときは、何も記録せず、打つべき `trust` のコマンドを示して失敗する。
+- 配る設定は、エージェントの `uskn-harness update` を拒否する。Claude Codeの起動したシェルの中では、取り込みと書き込みをしない。
+- プラグインは、marketplaceを登録した参照を追う。`stable` で登録した端末には、mainに入ったスキルは `stable` が進むまで届かない。
 
 `capture` は、人がユーザー層の設定と共通の指示に加えた変更を、このリポジトリへ取り戻し、PRにする。
 

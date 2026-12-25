@@ -41,6 +41,7 @@
 | `uskn-harness doctor` | 配ったものが古いか欠けていても、ユーザー層にほかの経路で物が入っても、人もモデルも気づかない | test: doctor は、何も問題が無いとき、終了コード0を返して何も書かない | `install` と `init` が無くなる |  |
 | `uskn-harness trust` | 自分で入れた物を毎回挙げると、人は棚卸しの出力を読まなくなる | test: trust で記録したスキルは、中身が変わるまで doctor が挙げない | Claude Codeが、入れた物の指紋を記録して変更を知らせる |  |
 | `uskn-harness capture` | 人がユーザー層で手で変えた設定は、ハーネスへ戻す手順が無いと、端末に残ったまま次の `install` で衝突になる | test: capture は、ユーザー層で手で変えた設定と共通の指示を、mainから切ったブランチのコミットにしてPRを作り、cloneの作業ツリーを変えない | ユーザー層を手で変える運用が無くなる |  |
+| `uskn-harness update` | mainが進むたびに打つ更新の手順は、手で並べると段が抜けるか、確かめずに `trust` まで流れる | test: update は、cloneに最新のmainを取り込み、install、marketplace の更新、プラグインの更新をこの順に行う | Claude Codeのプラグインが、設定と共通の指示も配り、自動で更新される |  |
 | `uskn-harness untrusted` | `untrusted` の起動の引数を、人は毎回正しく打てない | test: uskn-harness untrusted の起動は、ユーザー層の設定を読み込まない | Claude Codeが、設定の組を名前で選ぶ起動を標準で持つ |  |
 | `hyperframes@uskn-harness` | モデルは、HTMLから動画を作る手順と道具の使い方を、スキルが無いと組めない | `test: 期限を過ぎたお試しを、夜のループがissue 70への案内と一緒にissueで1回だけ知らせる` | 始めた日 2026-12-24、期限 2027-01-31。期限までに動画を1本も作らないか、書き出しに要る道具（FFmpeg、Chrome）を端末に置きたくなければ外す |  |
 | `archify@uskn-harness` | モデルは、構成図と流れの図を、スキルが無いと1枚のHTMLとして読める形に描けない | `test: 期限を過ぎたお試しを、夜のループがissue 70への案内と一緒にissueで1回だけ知らせる` | 始めた日 2026-12-24、期限 2027-01-31。期限までに図を使う場面が無いか、`ui` と描き方がぶつかれば外す |  |

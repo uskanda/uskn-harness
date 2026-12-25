@@ -25,12 +25,12 @@
 
 ハーネスのcloneから、ユーザー層へ部品を置く。エージェントは `install` と `init` を実行できないので、所有者が端末で打つ。
 
-1. ハーネスをcloneする。Macでは `~/.local/share/uskn-harness` に置き、dotfilesが `stable` に合わせる。
+1. ハーネスをcloneする。Macでは `~/.local/share/uskn-harness` に置き、dotfilesが `chezmoi apply` のたびに最新のmainへ合わせる。
 2. `uskn-harness install --dry-run` で差分を見て、`uskn-harness install` で書く。
 3. プラグインを入れる。
 
 ```sh
-claude plugin marketplace add uskanda/uskn-harness#stable
+claude plugin marketplace add uskanda/uskn-harness#main
 claude plugin install uskn-harness@uskn-harness
 ```
 
@@ -47,6 +47,9 @@ claude plugin install uskn-harness@uskn-harness
 プラグインを入れると、依存の `commit-commands` も一緒に入る。
 既にあるファイルとぶつかったときは、`install` が衝突として知らせ、ファイルを変えない。
 退避してから置き換えるときは、`--adopt` を付ける。
+
+mainが進んだ後は、端末で `uskn-harness update` を打つ。cloneへ最新のmainを取り込み、`install`、プラグインの更新、`doctor` の挙げる物の `trust` を続けて行う。
+`install` と `trust` は、それぞれ書く前に `[y/N]` で確かめる。`--yes` を付けると `install` の問いを省けるが、`trust` は省けない。
 
 `uskn-harness doctor` は、ユーザー層と今いるリポジトリを診断する。問題が無ければ何も出力しない。
 ユーザー層に `install` の置いていないスキル、プラグイン、mod、hookがあれば、1件ずつ挙げる。自分で入れた物なら、端末で `uskn-harness trust <名前>` を打って記録する。
@@ -379,7 +382,7 @@ Linuxでは、sandboxの中から開発サーバーのポートを開けない�
 - スキルの説明文を変えたら、`sh scripts/skill-trigger.sh HEAD` で、普段の言い方の依頼でスキルが呼ばれるかを確かめる。15件でおよそ15起動を使う。
 
 毎晩04:00に、Macで改善のループ（`sh scripts/loop.sh run`）が動く。
-ループは main の新しいコミットを評価し、合格すれば `stable` を進める。利用者の端末は `stable` を追うので、合格するまで新しい部品は届かない。
+ループは main の新しいコミットを評価し、合格すれば `stable` を進める。所有者の端末は `main` を追うので、新しい部品は `uskn-harness update` で評価の前に届く。`#stable` で登録した端末には、合格するまで届かない。
 ループが出す提案は、`loop/` のブランチのdraftのPRで届く。所有者がdraftを外すことが承認である。
 夜の評価は利用上限を使うので、手で評価を回すのは04:00の5時間前より前に終える。
 
@@ -388,7 +391,7 @@ Linuxでは、sandboxの中から開発サーバーのポートを開けない�
 | 症状 | 確かめること |
 |---|---|
 | `/spec --grill` が面談を始めない | `~/.claude/skills/grilling/` があるか。無ければ所有者が `uskn-harness install` |
-| スキルが古い | `stable` が進んだか。進んでいれば `claude plugin update uskn-harness@uskn-harness` |
+| スキルが古い | `uskn-harness update` を打ったか |
 | `AGENTS.md` が読まれない | `uskn-harness doctor`。`CLAUDE.md` があると読まれない |
 | pushが止まる | `make verify` の出力。`--no-verify` は使えない |
 | `make verify` が空の `HOME` で道具を見つけない | `harness.conf` の `test_path` |

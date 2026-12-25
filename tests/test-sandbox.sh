@@ -86,6 +86,13 @@ trust_denied() {
   done
 }
 
+update_denied() {
+  for s in $SHIPPED; do
+    bash_denied "$s" "uskn-harness update"
+    bash_denied "$s" "sh ~/.local/share/uskn-harness/bin/uskn-harness update --yes"
+  done
+}
+
 trust_record_edits_denied() {
   for s in $SHIPPED; do
     json_has "$s" 'permissions.deny[]' 'Edit(~/.claude/uskn-harness/**)' || { echo "$s lets the agent edit the records"; return 1; }
@@ -376,10 +383,10 @@ host_model_has_effort() {
 }
 
 # Hosts follow `stable`, the commit that passed the evals, as README says.
-hosts_follow_stable() {
+hosts_follow_main() {
   for s in "$ROOT"/hosts/*/settings.json; do
     r=$(json_values "$s" 'extraKnownMarketplaces.uskn-harness.source.ref')
-    if [ -n "$r" ] && [ "$r" != stable ]; then echo "$s follows $r"; return 1; fi
+    if [ -n "$r" ] && [ "$r" != main ]; then echo "$s follows $r"; return 1; fi
   done
 }
 
@@ -415,6 +422,7 @@ it "INV-09：配る設定のどれも、設定ファイルへのエージェン�
 it "INV-09：配る設定のどれも、エージェントによる uskn-harness install と uskn-harness init の実行を拒否する" install_init_denied
 it "dev の設定は、sandboxを外す再実行を、毎回の確認に回す規則を持たない" dev_unsandboxed_retry_follows_mode
 it "配る設定のどれも、エージェントによる uskn-harness trust の実行を拒否し、doctor --counts は拒否しない" trust_denied
+it "INV-09：配る設定のどれも、install を含む uskn-harness update のエージェントによる実行を拒否する" update_denied
 it "配る設定のどれも、エージェントによる信頼の記録とinstallの記録の書き換えを拒否する" trust_record_edits_denied
 it "dev の設定は、接続先を制限しない" dev_network_open
 it "macOSの dev の設定は、手元のポートを開くことを許す" dev_local_binding
@@ -433,7 +441,7 @@ it "端末の設定は、sandboxの外で動かすコマンドを、確認なし
 it "配る設定と端末の設定のどれも、sandboxの中からすべてのUnixソケットへの接続を許さない" no_all_unix_sockets
 it "ユーザー層に置く設定は、新しいモデルで無視される最上位の effortLevel を持たない" user_layer_effort_per_model
 it "モデルを選ぶ端末の設定は、そのモデルの effort を modelSettings で指定する" host_model_has_effort
-it "端末の設定は、ハーネスのプラグインを stable の参照で追う" hosts_follow_stable
+it "端末の設定は、ハーネスのプラグインを main の参照で追う" hosts_follow_main
 it "git と gh をsandboxの外で動かす端末の設定は、sandboxの中から gh のトークンを読ませない" host_hides_gh_when_git_excluded
 it "テストが、\$TMPDIR の外に一時ファイルを作る書き方をしていない" tests_stay_in_tmpdir
 finish

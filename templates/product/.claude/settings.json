@@ -14,6 +14,7 @@
       "Bash(*uskn-harness install*)",
       "Bash(*uskn-harness init*)",
       "Bash(*uskn-harness trust*)",
+      "Bash(*uskn-harness update*)",
       "Edit(~/.claude/uskn-harness/**)",
       "Bash(*npx *skills add*)",
       "Bash(*npx *skills@* add*)",
