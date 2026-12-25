@@ -4,7 +4,9 @@
 #                                   put the user layer's settings, instructions, external skills, and tools in place;
 #                                   the settings of a host (hosts/NAME/settings.json) are layered over the common
 #                                   ones: of NAME, else of the host this machine is named as, if it has settings.
-#                                   --no-host places the common ones alone.
+#                                   The private settings of this machine, a file outside this repository
+#                                   (/usr/local/etc/uskn-harness/settings.json), are layered over both when the
+#                                   file exists. --no-host places the common ones alone.
 #   init [--unattended yes|no] [--protected yes|no] [--checks yes|no] [--yes]
 #                                   put the chosen templates and checks in the product repository here
 #                                   Both show what they would write, then ask at a terminal; away from one, they
@@ -20,13 +22,19 @@
 #                                   host, as install picks it, settings it adds go to that host's settings
 #   untrusted [claude arguments...] start Claude Code in the `untrusted` sandbox tier
 # USKN_HARNESS_VERSIONS names another version list (for tests); the default is the clone's versions.txt.
-# USKN_HARNESS_HOSTS names another folder of host settings, and USKN_HARNESS_NODE another node (both for tests).
+# USKN_HARNESS_HOSTS names another folder of host settings, USKN_HARNESS_PRIVATE another file of private settings,
+# and USKN_HARNESS_NODE another node (all for tests).
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
 list=${USKN_HARNESS_VERSIONS:-$root/versions.txt}
 hosts=${USKN_HARNESS_HOSTS:-$root/hosts}
+# The private settings of this machine hold what a public repository must not: names of private repositories,
+# addresses on a private network. A person places the file where only an administrator can write (INV-09).
+# install keeps a copy of each version it layered in private_seen, so capture knows what came from them.
+private=${USKN_HARNESS_PRIVATE:-/usr/local/etc/uskn-harness/settings.json}
 claude_dir="$HOME/.claude"
 state="$claude_dir/uskn-harness"
+private_seen="$state/private-layered"
 
 # The files that make the five checks a product repository can copy (README「製品リポジトリに求めること」).
 CHECK_FILES="harness-lib.sh check-invariants.sh check-invariant-change.sh check-change.sh record-outcome.sh
@@ -77,12 +85,25 @@ tiers/untrusted/settings.json uskn-harness/untrusted/settings.json
 templates/user/instructions.md CLAUDE.md"
 
 # pick_host: set host to the host whose settings are layered: none with --no-host (host_arg `-`), the one named
-# by --host (host_arg), else the one this machine is named as (`hostname -s`), if it has settings.
+# by --host (host_arg), else the one this machine is named as (`hostname -s`), if it has settings. Set private_file
+# to the private settings of this machine when they are layered too: when the file exists, and not with --no-host.
+# A file the person running this could write is not layered, and private_unsafe says so: an agent working as
+# that person could have written it, and only a person loosens a limit (INV-09).
 pick_host() {
   host=
+  private_file=
+  private_unsafe=no
   if [ "$host_arg" = - ]; then
     return 0
-  elif [ -n "$host_arg" ]; then
+  fi
+  if [ -f "$private" ]; then
+    if [ "$(id -u)" != 0 ] && { [ -w "$private" ] || [ -w "$(dirname "$private")" ]; }; then
+      private_unsafe=yes
+    else
+      private_file=$private
+    fi
+  fi
+  if [ -n "$host_arg" ]; then
     host=$host_arg
   else
     _name=$(hostname -s 2>/dev/null || hostname 2>/dev/null || true)
@@ -117,17 +138,33 @@ find_node() {
   fi
 }
 
+# layers: name the settings layered over the common ones, for messages.
+layers() {
+  _layers=
+  [ -z "$host" ] || _layers=hosts/$host/settings.json
+  [ -z "$private_file" ] || _layers=${_layers:+$_layers and }$private_file
+  echo "$_layers"
+}
+
 # stage_settings: the files install places that come from this clone, with the host's settings layered over the
-# common ones. Without node, the common ones alone are staged and host_pending says so.
+# common ones, and the private settings of this machine over both. Without node, the common ones alone are staged
+# and host_pending says so.
 stage_settings() {
   put "$root/tiers/dev/settings.json" settings.json
   host_pending=no
-  if [ -n "$host" ]; then
+  if [ -n "$host" ] || [ -n "$private_file" ]; then
     if _node=$(find_node); then
-      "$_node" "$root/scripts/merge-settings.js" "$root/tiers/dev/settings.json" "$hosts/$host/settings.json" \
-        "hosts/$host/settings.json" >"$work/stage/settings.json" || exit 1
+      if [ -n "$host" ]; then
+        "$_node" "$root/scripts/merge-settings.js" "$root/tiers/dev/settings.json" "$hosts/$host/settings.json" \
+          "hosts/$host/settings.json" >"$work/stage/settings.json" || exit 1
+      fi
+      if [ -n "$private_file" ]; then
+        "$_node" "$root/scripts/merge-settings.js" "$work/stage/settings.json" "$private_file" \
+          "$private_file" >"$work/with-private" || exit 1
+        cp "$work/with-private" "$work/stage/settings.json"
+      fi
     else
-      echo "$cmd: node is missing, so hosts/$host/settings.json was not layered; run uskn-harness install again once node is installed" >&2
+      echo "$cmd: node is missing, so $(layers) was not layered; run uskn-harness install again once node is installed" >&2
       host_pending=yes
     fi
   fi
@@ -294,6 +331,11 @@ install() {
   new_work
   pick_host
   [ -z "$host" ] || echo "host: $host (hosts/$host/settings.json is layered over the common settings)"
+  if [ "$private_unsafe" = yes ]; then
+    echo "$cmd: the private settings $private, or their folder, can be written by the user running this; nothing written (an administrator places them where only an administrator can write, or pass --no-host)" >&2
+    exit 1
+  fi
+  [ -z "$private_file" ] || echo "private settings: $private_file (layered over the common settings and the host's)"
   stage_settings
   stage_skills
 
@@ -352,6 +394,16 @@ install() {
   # Nothing to write: the files are in place and the tools are those of the last run.
   if [ -s "$work/tools" ] || grep -qv '^keep ' "$work/changes"; then
     confirm || exit 1
+  fi
+
+  # A copy of each version of the private settings that is layered, kept before their values are written:
+  # capture carries nothing they ever held.
+  if [ -n "$private_file" ] && [ "$host_pending" = no ]; then
+    _seen="$private_seen/$(cksum <"$private_file" | tr -s ' \t' '-').json"
+    if [ ! -f "$_seen" ]; then
+      mkdir -p "$private_seen"
+      cp "$private_file" "$_seen"
+    fi
   fi
 
   while read -r how rel; do
@@ -902,7 +954,8 @@ doctor() {
   host_arg=
   pick_host
   stage_settings
-  [ "$host_pending" = no ] || report "user layer: node is missing, so hosts/$host/settings.json was not compared"
+  [ "$host_pending" = no ] || report "user layer: node is missing, so $(layers) was not compared"
+  [ "$private_unsafe" = no ] || report "user layer: the private settings $private, or their folder, can be written by the user running this; install does not layer them"
   (cd "$work/stage" && find . -type f | sed 's|^\./||' | sort) | while read -r rel; do
     if [ ! -f "$claude_dir/$rel" ] || ! same_content "$claude_dir/$rel" "$work/stage/$rel" "$rel"; then
       echo "doctor: user layer: ~/.claude/$rel differs from what uskn-harness install places"
@@ -972,6 +1025,13 @@ capture() {
     hsrc=hosts/$host/settings.json
     echo "host: $host (settings this machine adds go to $hsrc)"
   fi
+  # The private settings of this machine belong to no repository: what they hold, or held when install layered
+  # them, is not a change made by hand, with or without a host.
+  : >"$work/masks"
+  for _f in "$private" "$private_seen"/*.json; do
+    if [ -f "$_f" ]; then printf '%s\n' "$_f" >>"$work/masks"; fi
+  done
+  [ ! -s "$work/masks" ] || echo "private settings: $private (what they hold or held is not carried)"
 
   # For each file: base/<n> as install placed it from HEAD, main/<n> as main would place it, and its changes.
   # A settings change is `<to>\t<shown>\t<change>`, where <to> is where it goes: `common` (the file of this
@@ -997,9 +1057,21 @@ capture() {
       cp "$work/base/$n" "$work/base-layered"
       cp "$work/main/$n" "$work/main-layered"
     fi
+    # Compare the user layer without what the private settings alone account for. When that cannot be worked
+    # out, the file is left out: a private value must not reach the branch.
+    here_plain=$here_file
+    if [ "$rel" = settings.json ] && [ -s "$work/masks" ]; then
+      here_plain=$work/here-plain
+      set -- "$work/base-layered" "$here_file"
+      while IFS= read -r _f <&4; do set -- "$@" "$_f"; done 4<"$work/masks"
+      if ! "$node_bin" "$settings_js" without "$@" >"$here_plain" 2>"$work/err"; then
+        echo "capture: ~/.claude/$rel or the private settings are not valid JSON; left out" >&2
+        continue
+      fi
+    fi
     case $src in
       *.json)
-        if ! "$node_bin" "$settings_js" diff "$work/base-layered" "$here_file" >"$work/all" 2>"$work/err"; then
+        if ! "$node_bin" "$settings_js" diff "$work/base-layered" "$here_plain" >"$work/all" 2>"$work/err"; then
           echo "capture: ~/.claude/$rel is not valid JSON; left out" >&2
           continue
         fi
