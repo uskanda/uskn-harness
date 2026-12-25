@@ -404,7 +404,7 @@ Claude Codeのユーザー層の設定は `~/.claude/settings.json` の1つだ�
 `update` は、mainが進んだ後に端末で打つ手順を、1回で行う。
 
 - cloneに、originの最新のmainを早送りで取り込む。dotfilesが合わせた `stable` のようにdetachedのときは、mainへ切り替えてから取り込む。
-- cloneがmain以外のブランチにあるときは、何も取り込まない。コミットしていない変更があるときと、ローカルのmainにoriginに無いコミットがあるときも同じである。どれも書き込みもしない。
+- 次のときは、何も取り込まず、何も書かない。cloneがmain以外のブランチにある。コミットしていない変更がある。ローカルのmainが、originのmainの持たないコミットを持つ。
 - 残りは、取り込んだ後の版の `uskn-harness` で行う。順に、`install`、marketplaceの更新、プラグインの更新、`doctor` の挙げる物の `trust` である。
 - 前の段が終わらなければ、次へ進まない。
 - marketplaceの更新は `claude plugin marketplace update uskn-harness` で行う。
