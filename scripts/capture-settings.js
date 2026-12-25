@@ -2,6 +2,10 @@
 //   node capture-settings.js diff BASE LOCAL   print one change per line: `<shown>\t<change as JSON>`
 //   node capture-settings.js pending TARGET    read such lines on stdin, print those that would change TARGET
 //   node capture-settings.js apply TARGET      read such lines on stdin, print TARGET with them applied
+//   node capture-settings.js without BASE LOCAL MASK...
+//                                              print LOCAL without what each MASK alone accounts for: a value LOCAL
+//                                              shares with MASK that BASE lacks. Where MASK replaced a value of
+//                                              BASE, BASE's value comes back.
 // Objects are compared key by key. Arrays are compared as sets of elements, so a rule added or removed in a list
 // is one change; an element that is itself an object or array is one value. A change already true of TARGET is
 // left out of the result without notice.
@@ -92,9 +96,47 @@ function apply(target, c) {
   }
 }
 
+// without: local without what mask alone accounts for. GONE says nothing is left and base holds nothing there.
+const GONE = Symbol("gone");
+function without(base, mask, local) {
+  if (isObject(mask) && isObject(local)) {
+    const out = {};
+    for (const k of Object.keys(local)) {
+      if (!(k in mask)) {
+        out[k] = local[k];
+        continue;
+      }
+      const v = without(isObject(base) && k in base ? base[k] : undefined, mask[k], local[k]);
+      if (v !== GONE) out[k] = v;
+    }
+    return Object.keys(out).length === 0 && base === undefined ? GONE : out;
+  }
+  if (Array.isArray(mask) && Array.isArray(local)) {
+    const m = new Set(mask.map(canon));
+    const b = new Set(Array.isArray(base) ? base.map(canon) : []);
+    const out = local.filter((v) => !m.has(canon(v)) || b.has(canon(v)));
+    return out.length === 0 && base === undefined ? GONE : out;
+  }
+  if (canon(mask) === canon(local)) return base === undefined ? GONE : base;
+  return local;
+}
+
 const read = (f) => JSON.parse(fs.readFileSync(f, "utf8"));
-const [cmd, a, b] = process.argv.slice(2);
-if (cmd === "diff" && b) {
+const [cmd, a, b, ...masks] = process.argv.slice(2);
+if (cmd === "without" && b && masks.length > 0) {
+  const base = read(a);
+  let local = read(b);
+  for (const f of masks) {
+    const mask = read(f);
+    if (!isObject(base) || !isObject(local) || !isObject(mask)) {
+      process.stderr.write("capture-settings.js: without compares JSON objects\n");
+      process.exit(1);
+    }
+    const v = without(base, mask, local);
+    local = v === GONE ? {} : v;
+  }
+  process.stdout.write(JSON.stringify(local, null, 2) + "\n");
+} else if (cmd === "diff" && b) {
   for (const c of diff(read(a), read(b), [], [])) process.stdout.write(`${shown(c)}\t${JSON.stringify(c)}\n`);
 } else if ((cmd === "apply" || cmd === "pending") && a) {
   const target = read(a);
@@ -112,6 +154,6 @@ if (cmd === "diff" && b) {
   }
   if (cmd === "apply") process.stdout.write(JSON.stringify(target, null, 2) + "\n");
 } else {
-  process.stderr.write("usage: capture-settings.js diff BASE LOCAL | pending TARGET | apply TARGET\n");
+  process.stderr.write("usage: capture-settings.js diff BASE LOCAL | pending TARGET | apply TARGET | without BASE LOCAL MASK...\n");
   process.exit(2);
 }
