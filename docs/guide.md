@@ -25,7 +25,7 @@
 
 ハーネスのcloneから、ユーザー層へ部品を置く。エージェントは `install` と `init` を実行できないので、所有者が端末で打つ。
 
-1. ハーネスをcloneする。Macでは `~/.local/share/uskn-harness` に置き、dotfilesが `stable` に合わせる。
+1. ハーネスをcloneする。Macでは `~/.local/share/uskn-harness` に置き、dotfilesが `chezmoi apply` のたびに最新のmainへ合わせる。
 2. `uskn-harness install --dry-run` で差分を見て、`uskn-harness install` で書く。
 3. プラグインを入れる。
 

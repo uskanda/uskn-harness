@@ -403,7 +403,7 @@ Claude Codeのユーザー層の設定は `~/.claude/settings.json` の1つだ�
 
 `update` は、mainが進んだ後に端末で打つ手順を、1回で行う。
 
-- cloneに、originの最新のmainを早送りで取り込む。dotfilesが合わせた `stable` のようにdetachedのときは、mainへ切り替えてから取り込む。
+- cloneに、originの最新のmainを早送りで取り込む。dotfilesが合わせたようにdetachedのときは、mainへ切り替えてから取り込む。
 - 次のときは、何も取り込まず、何も書かない。cloneがmain以外のブランチにある。コミットしていない変更がある。ローカルのmainが、originのmainの持たないコミットを持つ。
 - 残りは、取り込んだ後の版の `uskn-harness` で行う。順に、`install`、marketplaceの更新、プラグインの更新、`doctor` の挙げる物の `trust` である。
 - 前の段が終わらなければ、次へ進まない。
@@ -411,7 +411,7 @@ Claude Codeのユーザー層の設定は `~/.claude/settings.json` の1つだ�
 - プラグインの更新は `claude plugin update uskn-harness@uskn-harness` で行う。
 - `--yes` は、`install` の問いにだけ答える。`trust` は、いつも端末で人に確かめる。端末でないときは、何も記録せず、打つべき `trust` のコマンドを示して失敗する。
 - 配る設定は、エージェントの `uskn-harness update` を拒否する。Claude Codeの起動したシェルの中では、取り込みと書き込みをしない。
-- プラグインは `stable` を追うので、mainに入ったスキルは、`stable` が進むまで届かない。
+- プラグインは、marketplaceを登録した参照を追う。`stable` で登録した端末には、mainに入ったスキルは `stable` が進むまで届かない。
 
 `capture` は、人がユーザー層の設定と共通の指示に加えた変更を、このリポジトリへ取り戻し、PRにする。
 

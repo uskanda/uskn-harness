@@ -1257,7 +1257,7 @@ update() {
     exit 1
   fi
   if [ "${USKN_HARNESS_UPDATE_PULLED:-}" != yes ]; then
-    # A detached HEAD is where dotfiles hold the clone (at stable); update moves it to main. A named branch other
+    # A detached HEAD is where dotfiles leave the clone (at the main they fetched); update moves it to the branch main. A named branch other
     # than main is a person's work, left as it is.
     _branch=$(git -C "$root" symbolic-ref --short -q HEAD || true)
     if [ -n "$_branch" ] && [ "$_branch" != main ]; then
