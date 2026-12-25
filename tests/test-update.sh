@@ -85,6 +85,32 @@ other_branch_refused() {
   test ! -e "$W/home/.claude/settings.json"
 }
 
+detached_follows_main() {
+  setup_env
+  # dotfiles hold the clone at stable, detached; update still brings it to the latest main.
+  git -C "$W/clone" checkout -q --detach HEAD
+  git -C "$W/clone" branch -q -D main
+  new_commit
+  update --yes >"$W/out" 2>&1
+  test "$(git -C "$W/clone" symbolic-ref --short HEAD)" = main
+  test "$(git -C "$W/clone" rev-parse HEAD)" = "$(git -C "$W/origin" rev-parse HEAD)"
+  test -s "$W/claude.log"
+}
+
+detached_keeps_local_main() {
+  setup_env
+  # A local main with a commit origin lacks is not reset: the pull fails and nothing is written.
+  echo mine >"$W/clone/mine.txt"
+  git -C "$W/clone" add mine.txt
+  git -C "$W/clone" commit -q -m mine
+  git -C "$W/clone" checkout -q --detach HEAD~1
+  new_commit
+  mine=$(git -C "$W/clone" rev-parse main)
+  fails update --yes >"$W/out" 2>&1
+  test "$(git -C "$W/clone" rev-parse main)" = "$mine"
+  test ! -e "$W/home/.claude/settings.json"
+}
+
 needs_a_person() {
   setup_env
   new_commit
@@ -123,6 +149,8 @@ it "update は、cloneに最新のmainを取り込み、install、marketplace �
 it "update は、取り込んだ後の版の uskn-harness で残りを行う" runs_pulled_version
 it "update は、cloneの作業ツリーにコミットしていない変更があるとき、何も取り込まず何も書かずに失敗する" dirty_clone_refused
 it "update は、cloneが main 以外のブランチにあるとき、何も取り込まず何も書かずに失敗する" other_branch_refused
+it "update は、cloneが detached のとき、main に切り替えて最新のmainを取り込む" detached_follows_main
+it "update は、detached から切り替える main に origin に無いコミットがあるとき、main を変えず何も書かずに失敗する" detached_keeps_local_main
 it "INV-11：update は、端末でなく --yes も無いとき、install で何も書かず、プラグインも更新しない" needs_a_person
 it "update --yes は、doctor の挙げた物を信頼として記録せず、打つべき trust のコマンドを示して失敗する" trust_not_given_by_yes
 it "update は、doctor の挙げる物が無いとき、信頼するものは無いと出力して成功する" nothing_to_trust
