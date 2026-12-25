@@ -409,6 +409,7 @@ Claude Codeのユーザー層の設定は `~/.claude/settings.json` の1つだ�
 - 前の段が終わらなければ、次へ進まない。
 - marketplaceの更新は `claude plugin marketplace update uskn-harness` で行う。
 - プラグインの更新は `claude plugin update uskn-harness@uskn-harness` で行う。
+- marketplaceが未登録なら `#main` で登録し、プラグインが入っていなければ入れる。設定が宣言しただけのmarketplaceは、更新できないためである。
 - `--yes` は、`install` の問いにだけ答える。`trust` は、いつも端末で人に確かめる。端末でないときは、何も記録せず、打つべき `trust` のコマンドを示して失敗する。
 - 配る設定は、エージェントの `uskn-harness update` を拒否する。Claude Codeの起動したシェルの中では、取り込みと書き込みをしない。
 - プラグインは、marketplaceを登録した参照を追う。`stable` で登録した端末には、mainに入ったスキルは `stable` が進むまで届かない。

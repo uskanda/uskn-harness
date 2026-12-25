@@ -1306,8 +1306,16 @@ update() {
     echo "update: claude is not on PATH, so the plugin was not updated" >&2
     exit 1
   fi
-  claude plugin marketplace update uskn-harness
-  claude plugin update uskn-harness@uskn-harness
+  # The settings may declare the marketplace without Claude Code having registered it yet, and a plugin that never
+  # loaded is not installed: register on main (the ref the owner's machines follow) and install, in those cases.
+  if ! claude plugin marketplace update uskn-harness; then
+    echo "update: registering the marketplace uskanda/uskn-harness#main"
+    claude plugin marketplace add uskanda/uskn-harness#main
+  fi
+  if ! claude plugin update uskn-harness@uskn-harness; then
+    echo "update: installing the plugin uskn-harness@uskn-harness"
+    claude plugin install uskn-harness@uskn-harness
+  fi
 
   echo "update: what doctor reports to trust"
   _names=$(
