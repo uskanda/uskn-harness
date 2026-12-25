@@ -1,6 +1,6 @@
 # shellcheck shell=sh
-# Shared by the evals and the improvement loops (README「計測と自己改善」). Source it after setting `here` to the
-# scripts directory.
+# Shared by the evals, the improvement loops (README「計測と自己改善」), and update-plugins.sh. Source it after
+# setting `here` to the scripts directory.
 #   USKN_LOOP_ROOT    the clone the loops work on (default: the clone these scripts are in)
 #   USKN_LOOP_STATE   where records are kept (default: .harness in that clone; git does not track it)
 #   USKN_LOOP_CLAUDE  the Claude Code command (default: claude)
@@ -13,6 +13,16 @@ state=${USKN_LOOP_STATE:-$root/.harness}
 # shellcheck disable=SC2034
 claude=${USKN_LOOP_CLAUDE:-claude}
 
+# How many days a version of something from outside must have been out before a pin moves to it without a person, and
+# before the version list's agent takes it: an attack through an upstream is mostly found within days.
+# shellcheck disable=SC2034
+WAIT_DAYS=7
+
+# After how many days a person is told, or told again, of what waits for one: an entry of the version list that nobody
+# has checked since, a pin that a person stopped, and a change that the checks of the pins stopped.
+# shellcheck disable=SC2034
+STALE_DAYS=90
+
 # The variables a scrubbed command keeps: where things are, the terminal, the locale, and how to reach the
 # network. Tokens, API keys, and the ssh agent's socket are not among them.
 KEEP_ENV="HOME PATH USER LOGNAME SHELL TMPDIR TZ TERM LANG LC_ALL LC_CTYPE
@@ -22,6 +32,26 @@ HTTP_PROXY HTTPS_PROXY NO_PROXY http_proxy https_proxy no_proxy SSL_CERT_FILE NO
 state_dir() {
   mkdir -p "$state"
   [ -e "$state/.gitignore" ] || echo '*' >"$state/.gitignore"
+}
+
+# repo_slug: print owner/name of the repository on GitHub.
+repo_slug() {
+  if [ -n "${USKN_LOOP_REPO:-}" ]; then
+    echo "$USKN_LOOP_REPO"
+  else
+    git -C "$root" remote get-url origin | sed -n 's|.*github\.com[:/]\(.*\)$|\1|p' | sed 's|\.git$||'
+  fi
+}
+
+# days_before DATE N: print the date N days before DATE (both YYYY-MM-DD), with the date of GNU or of macOS.
+days_before() {
+  date -u -d "$1 $2 days ago" +%Y-%m-%d 2>/dev/null || date -u -j -v "-$2d" -f %Y-%m-%d "$1" +%Y-%m-%d
+}
+
+# days_since DATE N: succeed when DATE is N or more days before today, the caller's $today.
+days_since() {
+  # shellcheck disable=SC2154
+  awk -v day="$1" -v limit="$(days_before "$today" "$2")" 'BEGIN { exit !(day <= limit) }'
 }
 
 # scrubbed COMMAND [ARGS...]: run COMMAND with only the variables of KEEP_ENV, and with git and the GitHub CLI

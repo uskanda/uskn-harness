@@ -3,7 +3,8 @@
 # clone the loops work on. This script is the start command: it alone pushes and writes to GitHub, with the
 # person's credentials; the agents it starts have none (scripts/loop-agent.sh).
 # INV-12: nothing here applies a change. A change goes out as a draft pull request with its eval results, a report
-# without a change as an issue, and the one reference moved is `stable`, to a commit that passed the evals.
+# without a change as an issue, and the one reference moved is `stable`, to a commit that passed the evals. The one
+# change merged without a person is the pins of the external skills and plugins (scripts/loop-pins.sh).
 # Usage: loop.sh run                     one daily run of every loop
 #        loop.sh push COMMIT REF         push COMMIT to REF; only refs/heads/loop/* and refs/heads/stable
 #        loop.sh advance COMMIT          move stable to COMMIT; only with the record of a pass
@@ -26,23 +27,14 @@ unset ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN CLAUDE_API_KEY
 unset USKN_EVAL_WITH
 gh=${USKN_LOOP_GH:-gh}
 today=${USKN_LOOP_TODAY:-$(date -u +%Y-%m-%d)}
-STALE_DAYS=90
 
 usage() {
-  sed -n '7,13p' "$0" | sed 's/^# //' >&2
+  sed -n '/^# Usage:/,/ audits COMMIT /p' "$0" | sed 's/^# //' >&2
   exit 2
 }
 
 say() {
   echo "loop: $*" >&2
-}
-
-repo_slug() {
-  if [ -n "${USKN_LOOP_REPO:-}" ]; then
-    echo "$USKN_LOOP_REPO"
-  else
-    git -C "$root" remote get-url origin | sed -n 's|.*github\.com[:/]\(.*\)$|\1|p' | sed 's|\.git$||'
-  fi
 }
 
 # push COMMIT REF: the only push in the loops.
@@ -72,7 +64,8 @@ issue() {
   "$gh" issue create --repo "$(repo_slug)" --title "$1" --body-file "$2" >&2
 }
 
-# stale [VERSIONS]: print `name ref checked` for each entry checked more than STALE_DAYS days before today.
+# stale [VERSIONS]: print `name ref checked` for each entry checked more than STALE_DAYS days before today. The external
+# skills and plugins are left out: update-plugins.sh reads their upstreams every week.
 stale() {
   LC_ALL=C awk -v today="$today" -v limit="$STALE_DAYS" '
     # Days since a fixed day, for a date of the proleptic Gregorian calendar.
@@ -82,6 +75,7 @@ stale() {
       return 365 * y + int(y / 4) - int(y / 100) + int(y / 400) + int((153 * (m - 3) + 2) / 5) + d
     }
     /^[ \t]*(#|$)/ { next }
+    $1 ~ /^(skill|plugin|optional|trial)$/ { next }
     NF == 7 && days(today) - days($5) > limit { print $2, $3, $5 }
   ' "${1:-$root/versions.txt}"
 }
@@ -356,9 +350,13 @@ These entries were last checked more than $STALE_DAYS days ago (name, ref, check
 
 $(cat "$tmp/stale")
 
-For each one, find the newest release from its upstream, and update the entry's ref, checksum, and checked date
-(today is $today). Download and compute a checksum yourself; never copy one from a web page. When the newest
-release is the pinned one, update only the checked date. Edit files only; do not commit or push.
+For each one, find the newest release from its upstream that has been out for $WAIT_DAYS days: published on or before
+$(days_before "$today" "$WAIT_DAYS"), by the date that its registry or its release page gives. Pass over a newer release, and never go
+back to an older one than the pinned one. For an npm package, the packages it brings in wait as long:
+write its lock file with \`npm install --package-lock-only --before=$(days_before "$today" "$WAIT_DAYS")\`.
+Update the entry's ref, checksum, and checked date (today is $today). Download and compute a checksum yourself;
+never copy one from a web page. When that release is the pinned one, update only the checked date. Edit files
+only; do not commit or push.
 EOF
   wt=$tmp/tree
   git -C "$root" worktree add -q --detach "$wt" "$1"
@@ -441,6 +439,7 @@ run() {
   sh "$here/loop-inventory.sh" "$state/loop" "$gh" issue create --repo "$(repo_slug)" || true
 
   git -C "$root" fetch -q origin main stable
+  sh "$here/loop-pins.sh" || say "the step of the external skills and plugins did not get to its end; the next night tries again"
   if [ -z "${USKN_EVAL_TASKS:-}" ]; then
     tasks_repo=${USKN_EVAL_REPO:-$(git -C "$root" remote get-url origin | sed 's|\.git$||')-evals}
     USKN_EVAL_TASKS=$(mktemp -d "${TMPDIR:-/tmp}/uskn-eval-tasks.XXXXXX")

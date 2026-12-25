@@ -6,7 +6,8 @@
 # skill: an external skill; ref is the 40-character commit SHA, url is the repository and, after #, the skill's folder.
 # plugin: an external plugin the marketplace lists as a dependency of the harness's plugin; ref is the 40-character
 #   commit SHA, also written in .claude-plugin/marketplace.json, url is the repository and, after #, the plugin's
-#   folder. `make update-plugins` moves it to the latest commit.
+#   folder. The nightly loop moves it, as it moves a skill (README「固定の更新」). `stay` in the platform field: a
+#   person set the pin, and the loop leaves it there.
 # optional: an external plugin the marketplace lists for a person to install by hand when it is needed; pinned as a
 #   plugin is.
 # trial: an external plugin on trial (README「お試しの部品」); pinned as a plugin is, installed by hand, its hooks
