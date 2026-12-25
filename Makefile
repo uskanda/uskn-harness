@@ -20,7 +20,7 @@ setup:
 behaviors:
 	@sh scripts/behaviors.sh AGENTS.md tests
 
-# Move the external plugins of versions.txt and the marketplace to their latest upstream commits.
+# Move the external skills and plugins to the newest commits that have been out for seven days (README「固定の更新」).
 update-plugins:
 	sh scripts/update-plugins.sh versions.txt .claude-plugin/marketplace.json
 

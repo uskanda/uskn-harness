@@ -1,8 +1,8 @@
 #!/bin/sh
 # The names an external skill's text tells the agent to fetch: npm and PyPI packages, and web domains. A name that
 # does not exist can be registered by anyone, and the agent would then install what they put there (README
-# 「外部のスキルとプラグイン」). `make update-plugins` runs this on every pinned external skill and plugin; it reaches
-# the network, so `make verify` does not.
+# 「固定の更新」). scripts/update-plugins.sh runs this on every pinned external skill and plugin; it reaches the
+# network, so `make verify` does not.
 # Only the Markdown files are read: the text the agent follows. A domain is checked at its registrable name.
 # Usage: check-names.sh --list DIR...   print `npm NAME`, `pypi NAME`, and `domain HOST`, one per line, sorted
 #        check-names.sh DIR...          look each one up; print `missing KIND NAME` for one that does not exist and
@@ -19,7 +19,7 @@ fi
 [ $# -ge 1 ] || { echo "usage: check-names.sh [--list] DIR..." >&2; exit 2; }
 
 names() {
-  find "$@" -type f -name '*.md' -exec cat {} + 2>/dev/null | LC_ALL=C awk '
+  find "$@" -type f -iname '*.md' -exec cat {} + 2>/dev/null | LC_ALL=C awk '
     function npm_name(t) {
       if (t ~ /^@/) { sub(/^@/, "", t); sub(/@.*/, "", t); t = "@" t } else sub(/@.*/, "", t)
       if (t ~ /^(@[a-z0-9._~-]+\/)?[a-z0-9._~-]+$/ && t !~ /^[._]/ && t !~ /\.(js|mjs|cjs|json|tgz)$/) return t

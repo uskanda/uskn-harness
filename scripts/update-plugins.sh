@@ -1,7 +1,7 @@
 #!/bin/sh
 # Move each external skill and plugin of the version list (kinds `skill`, `plugin`, `optional`, and `trial`) to the
 # newest upstream commit that changed its folder and has been out for WAIT_DAYS days, and write a plugin's commit into
-# the marketplace too (README「外部のスキルとプラグイン」). The nightly loop runs it once a week and merges the change
+# the marketplace too (README「固定の更新」). The nightly loop runs it once a week and merges the change
 # without a person (scripts/loop-pins.sh, INV-12), so every check here stands in for one who reads the change.
 #   - The days: an attack through an upstream is mostly found within days. The dates of a commit are its author's to
 #     write, so the days count from the one when the loop first saw it on the upstream's default branch. Without

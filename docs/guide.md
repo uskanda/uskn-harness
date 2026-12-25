@@ -48,7 +48,8 @@ claude plugin install uskn-harness@uskn-harness
 既にあるファイルとぶつかったときは、`install` が衝突として知らせ、ファイルを変えない。
 退避してから置き換えるときは、`--adopt` を付ける。
 
-mainが進んだ後は、端末で `uskn-harness update` を打つ。cloneへ最新のmainを取り込み、`install`、プラグインの更新、`doctor` の挙げる物の `trust` を続けて行う。
+Macでは、Claude Codeがプラグインを自動で更新する（`hosts/aimini` の `autoUpdate`）。セッションの最初のメッセージの後、10分以内に最新のmainの版を取り込む。新しい版は、次の起動か `/reload-plugins` で効く。
+設定、共通の指示、道具、外部のスキルは、自動では更新されない。mainが進んだ後に、端末で `uskn-harness update` を打つ。cloneへ最新のmainを取り込み、`install`、プラグインの更新、`doctor` の挙げる物の `trust` を続けて行う。
 `install` と `trust` は、それぞれ書く前に `[y/N]` で確かめる。`--yes` を付けると `install` の問いを省けるが、`trust` は省けない。
 
 `uskn-harness doctor` は、ユーザー層と今いるリポジトリを診断する。問題が無ければ何も出力しない。
@@ -219,7 +220,7 @@ PRとMRは、次の条件をすべて満たすとき、draftでなくレビュ�
 - Macでの実地の確認などの、残りの作業が無い。
 
 どれかが残るときはdraftで出し、本文の冒頭に残りを書く。残りが片付いたら、draftを外す。
-改善のループのPR（`loop/` で始まるブランチ）は、常にdraftで出す。
+改善のループのPR（`loop/` で始まるブランチ）は、draftで出す。外部の固定を動かすPR（`loop/pins-` で始まるブランチ）だけは、draftにしない。
 
 ## スキルの一覧
 
@@ -257,6 +258,20 @@ PRとMRは、次の条件をすべて満たすとき、draftでなくレビュ�
 
 ## 外部のスキルとプラグイン
 
+### 固定の更新
+
+外部のスキルとプラグインは、上流のコミットに固定してある。固定は、上流に出て7日たった版へ、夜のループが週に1回動かす。
+所有者がふだんすることは無い。条件と限界は、`README.md` の「固定の更新」にある。
+
+| 届くもの | 所有者がすること |
+|---|---|
+| PR「外部の固定を動かす」 | 無い。検査が通れば、次の夜にループがマージする。止めたいときは、PRを閉じる |
+| issue「外部の固定：人が読むまで動かさない版がある」 | 変更を読む。良ければ、issueにあるコマンドを打ってPRで出す。入れないなら、issueを閉じる |
+| issue「外部の固定のPRを、1週間マージできていない」 | 原因をmainの側で直すか、PRを閉じる |
+
+7日を待たずに入れたい版は、変更を読んでから `sh scripts/update-plugins.sh --now <名前>` で動かし、PRで出す。
+入った版に問題があれば、`sh scripts/update-plugins.sh --now <名前>@<前のコミット>` で戻し、PRで出す。戻した固定には `stay` の印が付き、もう一度 `--now <名前>` で動かすまで、ループは触らない。
+
 ### `grilling`（mattpocock/skills）
 
 `/spec --grill` の面談に使う外部のスキルである。`install` が、`versions.txt` で固定したコミットの写しを `~/.claude/skills/grilling/` に置く。
@@ -266,7 +281,7 @@ PRとMRは、次の条件をすべて満たすとき、draftでなくレビュ�
 ### `commit-commands`（anthropics/claude-plugins-official）
 
 Anthropicの公式のプラグインで、ハーネスのプラグインの依存として入る。版は `versions.txt` とmarketplaceの両方で、上流のコミットに固定する。
-`make update-plugins` が固定を最新へ動かし、PRで出す。上流が版の番号を変えていないときは、各端末で入れ直す。
+上流が版の番号を変えていないときは、固定が動いても写しは更新されないので、各端末で入れ直す。
 
 ```sh
 claude plugin uninstall commit-commands@uskn-harness && claude plugin install commit-commands@uskn-harness
@@ -280,7 +295,7 @@ pstack は、Cursorの poteto が公開するスキルの集まりである。�
 | 項目 | 内容 |
 |---|---|
 | 入れ方 | `claude plugin marketplace add cursor/plugins` の後、`claude plugin install pstack@cursor-plugins` |
-| 版 | 0.15.51（Macに 2026-12-14 に入れた版）。第三者のmarketplaceは自動更新が既定で無効なので、版は勝手に動かない |
+| 版 | 0.15.51（Macに 2026-12-14 に入れた版）。第三者のmarketplaceは自動更新が既定で無効なので、版は勝手に動かない。固定が無く、7日の待ちも効かないので、自動更新は入れない |
 | 中身 | スキル60とエージェント2（`pstack:poteto-agent`、`pstack:comment-sicko`） |
 | 呼び方 | 名前空間が付く。`/poteto-mode` は `/pstack:poteto-mode` と打つ |
 | 呼べる者 | `setup-pstack` のほかは、すべて人だけ。モデルが自分から使うことは無い |
@@ -352,7 +367,7 @@ Claude Codeが第三者のmarketplaceに `claude-` で始まる名前を許さ�
 | `understand-anything` | 初めて読むリポジトリの案内、図、ツアーを作る | `claude plugin install understand-anything@uskn-harness --scope local`。Node と pnpm（初回に `pnpm install` とビルドをする） | hook 3つは外してある（`claude plugin details` の表示には名前が残る）。外した状態での動作は未確認なので、初めて使う時に、主なスキルが最後まで動くことと、`claude --debug hooks` でhookが走らないことを確かめる。更新の確認は `UA_NO_UPDATE_CHECK=1` で止まる |
 | `rederive` | エージェントの書いたコードの設計を、問われて自分で組み立て直す | `claude plugin install rederive@uskn-harness --scope local`。git、bash、python3 | hookも送信も無い |
 
-固定は、ほかの外部のプラグインと同じく `make update-plugins` で進める。上流が新しいhookのイベントかmodを足したとき、名指すパッケージやドメインが実在しないときは、固定は進まない。
+固定は、ほかの外部のプラグインと同じく、夜のループが動かす（上の「固定の更新」）。
 
 ## sandboxの段階の選び方
 
@@ -382,8 +397,8 @@ Linuxでは、sandboxの中から開発サーバーのポートを開けない�
 - スキルの説明文を変えたら、`sh scripts/skill-trigger.sh HEAD` で、普段の言い方の依頼でスキルが呼ばれるかを確かめる。15件でおよそ15起動を使う。
 
 毎晩04:00に、Macで改善のループ（`sh scripts/loop.sh run`）が動く。
-ループは main の新しいコミットを評価し、合格すれば `stable` を進める。所有者の端末は `main` を追うので、新しい部品は `uskn-harness update` で評価の前に届く。`#stable` で登録した端末には、合格するまで届かない。
-ループが出す提案は、`loop/` のブランチのdraftのPRで届く。所有者がdraftを外すことが承認である。
+ループは main の新しいコミットを評価し、合格すれば `stable` を進める。所有者の端末は `main` を追うので、新しいスキルは自動更新で、評価の前に届く。`#stable` で登録した端末には、合格するまで届かない。
+ループが出す提案は、`loop/` のブランチのdraftのPRで届く。所有者がdraftを外すことが承認である。例外は、外部の固定を動かすPRだけである。
 夜の評価は利用上限を使うので、手で評価を回すのは04:00の5時間前より前に終える。
 
 ## 困ったとき
@@ -391,7 +406,7 @@ Linuxでは、sandboxの中から開発サーバーのポートを開けない�
 | 症状 | 確かめること |
 |---|---|
 | `/spec --grill` が面談を始めない | `~/.claude/skills/grilling/` があるか。無ければ所有者が `uskn-harness install` |
-| スキルが古い | `uskn-harness update` を打ったか |
+| スキルが古い | Claude Codeを起動し直す。それでも古ければ、`uskn-harness update` を打つ |
 | `AGENTS.md` が読まれない | `uskn-harness doctor`。`CLAUDE.md` があると読まれない |
 | pushが止まる | `make verify` の出力。`--no-verify` は使えない |
 | `make verify` が空の `HOME` で道具を見つけない | `harness.conf` の `test_path` |
