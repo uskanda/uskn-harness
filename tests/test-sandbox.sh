@@ -382,11 +382,25 @@ host_model_has_effort() {
   done
 }
 
-# Hosts follow `stable`, the commit that passed the evals, as README says.
+# Hosts follow `main`, as README says.
 hosts_follow_main() {
   for s in "$ROOT"/hosts/*/settings.json; do
     r=$(json_values "$s" 'extraKnownMarketplaces.uskn-harness.source.ref')
     if [ -n "$r" ] && [ "$r" != main ]; then echo "$s follows $r"; return 1; fi
+  done
+}
+
+# The harness's marketplace updates by itself: what it holds from outside is pinned, and a pin waits before it moves
+# (README「固定の更新」). No other one may, since its plugins follow somebody else's branch with nothing to wait for.
+hosts_update_harness_alone() {
+  for s in "$ROOT"/hosts/*/settings.json; do
+    names=$(json_paths "$s" | sed -n 's/^extraKnownMarketplaces\.\(.*\)\.source\.source=.*/\1/p')
+    for name in $names; do
+      if [ "$name" = uskn-harness ]; then want=true; else want=; fi
+      have=$(json_values "$s" "extraKnownMarketplaces.$name.autoUpdate")
+      [ "$have" != false ] || have=
+      [ "$have" = "$want" ] || { echo "$s: autoUpdate of $name is '$have'"; return 1; }
+    done
   done
 }
 
@@ -442,6 +456,7 @@ it "配る設定と端末の設定のどれも、sandboxの中からすべての
 it "ユーザー層に置く設定は、新しいモデルで無視される最上位の effortLevel を持たない" user_layer_effort_per_model
 it "モデルを選ぶ端末の設定は、そのモデルの effort を modelSettings で指定する" host_model_has_effort
 it "端末の設定は、ハーネスのプラグインを main の参照で追う" hosts_follow_main
+it "端末の設定は、固定したハーネスのmarketplaceだけを自動で更新し、ほかのmarketplaceを自動で更新しない" hosts_update_harness_alone
 it "git と gh をsandboxの外で動かす端末の設定は、sandboxの中から gh のトークンを読ませない" host_hides_gh_when_git_excluded
 it "テストが、\$TMPDIR の外に一時ファイルを作る書き方をしていない" tests_stay_in_tmpdir
 finish

@@ -132,6 +132,18 @@ upstream() {
   git -C "$1" rev-parse HEAD
 }
 
+# seen DIR DATE COMMIT: the loop found COMMIT as the newest of DIR's upstream on DATE (scripts/loop-pins.sh).
+seen() {
+  mkdir -p "$1/state/loop"
+  echo "$2 file://$1/upstream $3" >>"$1/state/loop/upstreams"
+}
+
+# update DIR: run update-plugins.sh on DIR's list on 2026-12-20, with DIR's record of the upstream.
+update() {
+  USKN_LOOP_STATE="$1/state" USKN_LOOP_TODAY=2026-12-20 \
+    sh "$ROOT/scripts/update-plugins.sh" "$1/versions.txt" "$1/marketplace.json"
+}
+
 update_moves_pins() {
   d=$(scratch)
   shas=$(upstream "$d/upstream")
@@ -139,15 +151,16 @@ update_moves_pins() {
   new=$(echo "$shas" | sed -n 2p)
   write_versions "$d" "plugin foo $old - 2026-12-01 - file://$d/upstream#plugins/foo"
   market "$d" foo "$old"
-  sh "$ROOT/scripts/update-plugins.sh" "$d/versions.txt" "$d/marketplace.json" >"$d/out"
+  seen "$d" 2026-12-13 "$new"
+  update "$d" >"$d/out"
   grep -q "foo $old -> $new" "$d/out"
-  awk '$1 == "plugin" { print $3, $5 }' "$d/versions.txt" | grep -qx "$new $(date +%Y-%m-%d)"
+  awk '$1 == "plugin" { print $3, $5 }' "$d/versions.txt" | grep -qx "$new 2026-12-20"
   grep -q "\"sha\": \"$new\"" "$d/marketplace.json"
   fails grep -q "$old" "$d/marketplace.json"
   sh "$CHECK" "$d/versions.txt" "$d/workflows" "$d/marketplace.json"
   # A second run finds nothing newer and changes nothing.
   cp "$d/versions.txt" "$d/before"
-  sh "$ROOT/scripts/update-plugins.sh" "$d/versions.txt" "$d/marketplace.json" >"$d/out"
+  update "$d" >"$d/out"
   grep -q "foo is at the latest commit" "$d/out"
   cmp "$d/before" "$d/versions.txt"
 }
@@ -196,7 +209,8 @@ update_moves_trials() {
   new=$(echo "$shas" | sed -n 2p)
   write_versions "$d" "trial foo $old - 2026-12-01 - file://$d/upstream#plugins/foo"
   market_trial "$d" foo "$old"
-  sh "$ROOT/scripts/update-plugins.sh" "$d/versions.txt" "$d/marketplace.json" >"$d/out"
+  seen "$d" 2026-12-13 "$new"
+  update "$d" >"$d/out"
   grep -q "foo $old -> $new" "$d/out"
   awk '$1 == "trial" { print $3 }' "$d/versions.txt" | grep -qx "$new"
   grep -q "\"sha\": \"$new\"" "$d/marketplace.json"
@@ -209,18 +223,20 @@ update_stops_on_trial_hooks() {
     '{ "hooks": { "SessionStart": [ { "hooks": [ { "type": "command", "command": "true" } ] } ] } }')
   write_versions "$d" "trial foo $old - 2026-12-01 - file://$d/upstream#plugins/foo"
   market_trial "$d" foo "$old"
-  fails sh "$ROOT/scripts/update-plugins.sh" "$d/versions.txt" "$d/marketplace.json" >"$d/out"
-  grep -q "SessionStart" "$d/out"
+  seen "$d" 2026-12-12 "$new"
+  fails update "$d" >"$d/out"
+  grep -q "the hook event SessionStart is not set to \[\]" "$d/out"
   grep -q "\"sha\": \"$old\"" "$d/marketplace.json"
   awk '$1 == "trial" { print $3 }' "$d/versions.txt" | grep -qx "$old"
   # An entry that sets the event to an empty list lets the pin move.
   market_trial "$d" foo "$old" '{ "SessionStart": [] }'
-  sh "$ROOT/scripts/update-plugins.sh" "$d/versions.txt" "$d/marketplace.json" >"$d/out"
+  update "$d" >"$d/out"
   grep -q "\"sha\": \"$new\"" "$d/marketplace.json"
   # A mod cannot be turned off by the entry.
   newer=$(upstream_change "$d/upstream" hooks/hooks.json '{ "modules": ["./mod.js"], "hooks": {} }')
-  fails sh "$ROOT/scripts/update-plugins.sh" "$d/versions.txt" "$d/marketplace.json" >"$d/out"
-  grep -q "mod" "$d/out"
+  seen "$d" 2026-12-13 "$newer"
+  fails update "$d" >"$d/out"
+  grep -q "ships a mod" "$d/out"
   fails grep -q "$newer" "$d/marketplace.json"
 }
 
@@ -231,15 +247,14 @@ update_stops_on_missing_name() {
   new=$(upstream_change "$d/upstream" skills/foo/SKILL.md 'Run `npx no-such-package-here` first.')
   write_versions "$d" "plugin foo $old - 2026-12-01 - file://$d/upstream#plugins/foo"
   market "$d" foo "$old"
-  USKN_NAMES_NPM="file://$d/npm" USKN_NAMES_PYPI="file://$d/pypi" \
-    fails sh "$ROOT/scripts/update-plugins.sh" "$d/versions.txt" "$d/marketplace.json" >"$d/out"
+  seen "$d" 2026-12-13 "$new"
+  (USKN_NAMES_NPM="file://$d/npm" USKN_NAMES_PYPI="file://$d/pypi" fails update "$d" >"$d/out")
   grep -q "no-such-package-here" "$d/out"
   grep -q "\"sha\": \"$old\"" "$d/marketplace.json"
   fails grep -q "$new" "$d/versions.txt"
   # Once the package exists, the pin moves.
   echo '{}' >"$d/npm/no-such-package-here"
-  USKN_NAMES_NPM="file://$d/npm" USKN_NAMES_PYPI="file://$d/pypi" \
-    sh "$ROOT/scripts/update-plugins.sh" "$d/versions.txt" "$d/marketplace.json" >"$d/out"
+  (USKN_NAMES_NPM="file://$d/npm" USKN_NAMES_PYPI="file://$d/pypi" update "$d" >"$d/out")
   grep -q "\"sha\": \"$new\"" "$d/marketplace.json"
 }
 
@@ -264,9 +279,9 @@ it "INV-04：版の一覧の各項目が、40桁のSHAか、版とチェック�
 it "INV-04：版の一覧の各項目が、確かめた日付を持つ" entries_dated
 it "INV-04：CIの設定が使う外部の部品が、すべて版の一覧にある" ci_parts_listed
 it "INV-04：marketplaceの外部のプラグインが版の一覧と食い違うとき、検査が失敗する" marketplace_matches_list
-it "update-plugins は、外部のプラグインを上流の最新のコミットに固定し直し、版の一覧とmarketplaceをそろえる" update_moves_pins
+it "update-plugins は、外部のプラグインを、上流に出て7日たった最新のコミットに固定し直し、版の一覧とmarketplaceをそろえる" update_moves_pins
 it "INV-04：marketplaceの外部のプラグインは、版の一覧の plugin、optional、trial の項目と同じコミットでそろう" trials_and_optional_listed
-it "update-plugins は、お試しのプラグインも上流の最新のコミットに固定し直す" update_moves_trials
+it "update-plugins は、お試しのプラグインも、上流に出て7日たった最新のコミットに固定し直す" update_moves_trials
 it "update-plugins は、お試しの上流が持つhookのイベントをmarketplaceの項目が空にしていないときか、上流がmodを持つとき、固定を進めずに一覧で出して失敗する" update_stops_on_trial_hooks
 it "update-plugins は、固定した外部のスキルの文章が名指すパッケージが無いとき、固定を進めずに一覧で出して失敗する" update_stops_on_missing_name
 it "名前の検査は、Markdownの文章のコマンドが入れるnpmとPyPIのパッケージと、URLの登録できるドメインを拾う" names_found

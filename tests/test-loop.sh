@@ -25,7 +25,7 @@ SHA=3d3c42e5aac5ba805825da76410c181273ba90b1
 #                 start end with the API's error instead, `budget` with the stop at the cost limit (and `budget`
 #                 in `answer`, a fail); W/probe, when it is there, is all the start of the model's probe prints, and
 #                 W/versions-out all the start of the version list's agent prints
-#   W/log         args, env, prompts (first lines), gh (arguments), body (the body files gh was given)
+#   W/log         args, env, prompts (first lines), prompts-full, gh (arguments), body (the body files gh was given)
 world() {
   w=$(scratch)
   mkdir -p "$w/bin" "$w/log" "$w/tasks/tasks/answer"
@@ -69,6 +69,7 @@ printf '%s\n' "$*" >>"$W/log/args"
 env >>"$W/log/env"
 prompt=$(cat)
 printf '%s\n' "$prompt" | sed -n 1p >>"$W/log/prompts"
+printf '%s\n' "$prompt" >>"$W/log/prompts-full"
 case $prompt in
   "Reply with the word ok.")
     if [ -f "$W/probe" ]; then cat "$W/probe"; exit 1; fi
@@ -117,7 +118,7 @@ in_world() {
   _w=$1
   shift
   USKN_LOOP_ROOT="$_w/clone" USKN_LOOP_CLAUDE="$_w/bin/claude" USKN_LOOP_GH="$_w/bin/gh" \
-    USKN_EVAL_TASKS="$_w/tasks" USKN_LOOP_TODAY=$TODAY USKN_LOOP_REPO=owner/repo "$@"
+    USKN_EVAL_TASKS="$_w/tasks" USKN_LOOP_TODAY=$TODAY USKN_LOOP_REPO=owner/repo USKN_LOOP_PAUSE=0 "$@"
 }
 
 # seen W VERSION MODEL: the previous run saw this Claude Code version and this model.
@@ -193,17 +194,66 @@ no_change_is_issue() {
   test -z "$(git -C "$w/origin.git" for-each-ref 'refs/heads/loop/*')"
 }
 
-no_merge_command() {
-  for f in loop.sh eval.sh loop-agent.sh loop-lib.sh; do
+merges_pins_alone() {
+  for f in loop.sh eval.sh loop-agent.sh loop-lib.sh loop-pins.sh; do
     test -f "$ROOT/scripts/$f"
   done
+  pins=$ROOT/scripts/loop-pins.sh
   set -- "$ROOT/scripts/loop.sh" "$ROOT/scripts/eval.sh" "$ROOT/scripts/loop-agent.sh" "$ROOT/scripts/loop-lib.sh"
-  fails grep -nE 'pr +(merge|ready)|/merge|ready_for_review|auto-?merge|draft=false' "$@"
-  # GitHub is reached only through "$gh", and only to open a draft pull request or an issue.
-  fails grep -nE '(^|[;&|(] *)gh +[a-z]' "$@"
+  fails grep -nE 'pr +merge' "$@"
+  fails grep -nE 'pr +ready|/merge|ready_for_review|auto-?merge|draft=false|--admin' "$@" "$pins"
+  # GitHub is reached only through "$gh": to open a draft pull request or an issue, and for the pins of the external
+  # skills and plugins, to open, look at, and merge their pull request (tests/test-loop-pins.sh).
+  fails grep -nE '(^|[;&|(] *)gh +[a-z]' "$@" "$pins"
   grep -hE '"\$gh" ' "$@" >"$TMPDIR/gh-calls"
   test -s "$TMPDIR/gh-calls"
   fails grep -vE '"\$gh" (pr create --draft|issue create) ' "$TMPDIR/gh-calls"
+  grep -hE '"\$gh" ' "$pins" >"$TMPDIR/gh-calls"
+  test "$(grep -c '"\$gh" pr merge "\$url" .*--match-head-commit "\$commit"' "$TMPDIR/gh-calls")" = 1
+  test "$(grep -c 'pr merge' "$TMPDIR/gh-calls")" = 1
+  fails grep -vE '"\$gh" (pr (view|merge|create) |issue create |api "repos/[^ ]*/commits/\$commit/check-runs" )' "$TMPDIR/gh-calls"
+}
+
+# external_entry W: main's version list pins an external skill at the first commit of W/up, its upstream.
+external_entry() {
+  git init -q -b main "$1/up"
+  git -C "$1/up" config user.email test@example.invalid
+  git -C "$1/up" config user.name test
+  git -C "$1/up" config commit.gpgsign false
+  mkdir "$1/up/s"
+  echo Text. >"$1/up/s/SKILL.md"
+  git -C "$1/up" add -A
+  git -C "$1/up" commit -q -m one
+  echo "skill s $(git -C "$1/up" rev-parse HEAD) - 2026-01-01 - file://$1/up#s" >>"$1/clone/versions.txt"
+  git -C "$1/clone" commit -q -am "外部のスキル"
+  git -C "$1/clone" push -q origin main main:stable
+  git -C "$1/clone" fetch -q origin
+}
+
+# The step of the pins comes before the agents: a night that stops at the usage limit has done it, and what it merged
+# is evaluated the same night.
+run_starts_with_pins() {
+  w=$(world)
+  external_entry "$w"
+  seen "$w" 2.0.0 model-a
+  echo '{"type":"result","is_error":true,"api_error_status":429,"result":"You have hit your limit"}' >"$w/probe"
+  if in_world "$w" sh "$LOOP" run 2>"$w/err"; then return 1; fi
+  grep -qxF "$TODAY file://$w/up $(git -C "$w/up" rev-parse HEAD)" "$w/clone/.harness/loop/upstreams"
+  rm "$w/probe"
+  c=$(advance_main "$w")
+  git -C "$w/origin.git" update-ref refs/heads/loop/pins-x "$c"
+  git -C "$w/origin.git" update-ref refs/heads/main "$c^"
+  echo "https://github.com/owner/repo/pull/7 loop/pins-x $c $TODAY" >"$w/clone/.harness/loop/pins-pr"
+  cat >>"$w/bin/gh" <<EOF
+case "\$(tail -n 1 "$w/log/gh")" in
+  "pr view "*) echo OPEN ;;
+  *"/commits/$c/check-runs "*) echo success ;;
+  "pr merge "*) git -C "$w/origin.git" update-ref refs/heads/main $c ;;
+esac
+EOF
+  in_world "$w" sh "$LOOP" run
+  grep -q '^pr merge ' "$w/log/gh"
+  test "$(ref "$w" refs/heads/stable)" = "$c"
 }
 
 advance_needs_pass() {
@@ -308,12 +358,28 @@ stale_versions_listed() {
   printf '%s\n' "# kind name ref checksum checked platform url" \
     "action actions/fresh $SHA - 2026-09-13 - -" \
     "action actions/old $SHA - 2026-09-12 - -" \
-    "action actions/older $SHA - 2025-12-31 - -" >"$w/v.txt"
+    "action actions/older $SHA - 2025-12-31 - -" \
+    "skill external-skill $SHA - 2025-12-31 - https://example.invalid/r#s" \
+    "plugin external-plugin $SHA - 2025-12-31 - https://example.invalid/r#p" >"$w/v.txt"
   in_world "$w" sh "$LOOP" stale "$w/v.txt" >"$w/stale"
   cat "$w/stale"
   grep -q 'actions/old ' "$w/stale"
   grep -q 'actions/older ' "$w/stale"
   fails grep -q 'actions/fresh' "$w/stale"
+  # The external skills and plugins move on their own way, which waits (scripts/loop-pins.sh).
+  fails grep -q 'external-' "$w/stale"
+}
+
+# The agent of the version list takes no release younger than seven days, for the packages that npm brings in too.
+versions_agent_waits() {
+  w=$(world)
+  stale_entry "$w"
+  seen "$w" 2.0.0 model-a
+  in_world "$w" sh "$LOOP" run
+  sed -n '/versions.txt/,$p' "$w/log/prompts-full" >"$w/prompt"
+  cat "$w/prompt"
+  grep -q 'out for 7 days' "$w/prompt"
+  grep -q -- '--before=2026-12-05' "$w/prompt"
 }
 
 agent_without_credentials() {
@@ -1100,13 +1166,15 @@ budget_stop_counted() {
 it "INV-12：ループの起動コマンドは、\`loop/\` で始まるブランチと \`stable\` の参照のほかへのpushを拒否する" push_only_loop_and_stable
 it "INV-12：ループの起動コマンドが開くPRは、draftであり、本文に評価の結果を含む" pr_is_draft_with_results
 it "INV-12：変更の無い結果は、PRではなくissueで出る" no_change_is_issue
-it "INV-12：ループのコマンドに、PRをマージするものとdraftを外すものが無い" no_merge_command
+it "INV-12：ループのコマンドがマージするPRは、外部の固定を動かすPRだけであり、draftを外すものは無い" merges_pins_alone
+it "1日1回のループの実行は、エージェントを起動する前に、外部の固定の番を済ませ、そこでマージしたmainをその夜に評価する" run_starts_with_pins
 it "INV-12：\`stable\` を進めるコマンドは、評価に合格した記録の無いコミットを拒否する" advance_needs_pass
 it "mainの新しいコミットが評価に合格したとき、\`stable\` がそのコミットへ進む" stable_follows_passing_main
 it "Claude Codeの版が前回の実行と違うとき、追随のループが評価を始める" follow_on_new_version
 it "追随のループの報告は、確かめた版が今の版より古い前提の一覧を含む" follow_lists_old_assumptions
 it "モデルが前回の実行と違うとき、部品の測り直しが、部品を1つずつ外した結果を出す" remeasure_on_new_model
-it "版の一覧の確かめた日付が90日より古い項目を、版の更新のループが挙げる" stale_versions_listed
+it "版の一覧の確かめた日付が90日より古い項目を、外部のスキルとプラグインを除いて、版の更新のループが挙げる" stale_versions_listed
+it "版の更新のエージェントへの依頼は、出て7日たっていない版を採らず、npmが連れてくるパッケージも同じだけ待つ条件を持つ" versions_agent_waits
 it "ループのエージェントの起動は、gitとGitHubの認証情報を渡さず、1回の費用の上限を付ける" agent_without_credentials
 it "ループのエージェントの起動は、使える道具を名前で渡し、権限のモードに頼らない" agent_tools_listed
 it "ループのエージェントの設定は、作業フォルダーの外の読み取りを拒否し、gitとGitHubのCLIの向け先の変数を持つ" agent_settings_hide_config
