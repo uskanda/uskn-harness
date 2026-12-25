@@ -20,7 +20,7 @@
 #                                   carry what a person changed by hand in the user layer's settings and instructions
 #                                   back into this repository, as a branch cut from main and a pull request; with a
 #                                   host, as install picks it, settings it adds go to that host's settings
-#   update [--yes]                  pull the latest main into this clone, then install, update the harness's marketplace
+#   update [--yes]                  pull the latest main into this clone (from a detached HEAD too), then install, update the harness's marketplace
 #                                   and plugin (claude plugin marketplace update / plugin update), and trust what
 #                                   doctor reports; --yes answers install's question alone, and trust always asks at a
 #                                   terminal
@@ -1257,18 +1257,32 @@ update() {
     exit 1
   fi
   if [ "${USKN_HARNESS_UPDATE_PULLED:-}" != yes ]; then
+    # A detached HEAD is where dotfiles hold the clone (at stable); update moves it to main. A named branch other
+    # than main is a person's work, left as it is.
     _branch=$(git -C "$root" symbolic-ref --short -q HEAD || true)
-    if [ "$_branch" != main ]; then
-      echo "update: the clone at $root is on ${_branch:-a detached HEAD}, not main; nothing pulled or written (git -C $root switch main)" >&2
+    if [ -n "$_branch" ] && [ "$_branch" != main ]; then
+      echo "update: the clone at $root is on $_branch, not main; nothing pulled or written (git -C $root switch main)" >&2
       exit 1
     fi
     if ! git -C "$root" diff --quiet HEAD --; then
       echo "update: the clone at $root has uncommitted changes; nothing pulled or written (commit or stash them)" >&2
       exit 1
     fi
-    if ! git -C "$root" pull -q --ff-only origin main; then
-      echo "update: could not pull main into $root; nothing written" >&2
+    if ! git -C "$root" fetch -q origin main; then
+      echo "update: could not fetch main into $root; nothing written" >&2
       exit 1
+    fi
+    # main moves only forward to origin's: a local main holding commits origin lacks is left as it is.
+    if git -C "$root" rev-parse -q --verify refs/heads/main >/dev/null; then
+      if ! git -C "$root" merge-base --is-ancestor refs/heads/main FETCH_HEAD; then
+        echo "update: main in $root has commits origin's main lacks; nothing pulled or written" >&2
+        exit 1
+      fi
+      [ -n "$_branch" ] || git -C "$root" checkout -q main
+      git -C "$root" merge -q --ff-only FETCH_HEAD
+    else
+      git -C "$root" checkout -q -b main FETCH_HEAD
+      git -C "$root" branch -q --set-upstream-to origin/main main 2>/dev/null || true
     fi
     echo "update: the clone is at $(git -C "$root" log -1 --format='%h %s')"
     # The rest runs from the version just pulled, which may have changed this command too.
