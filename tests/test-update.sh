@@ -54,8 +54,11 @@ pulls_installs_updates() {
 runs_pulled_version() {
   setup_env
   # The pulled script announces itself before it does anything; the one that pulled does not.
-  sed '2i\
-echo pulled-version-runs >&2' "$W/origin/bin/uskn-harness" >"$W/script"
+  {
+    head -n 1 "$W/origin/bin/uskn-harness"
+    echo 'echo pulled-version-runs >&2'
+    tail -n +2 "$W/origin/bin/uskn-harness"
+  } >"$W/script"
   cp "$W/script" "$W/origin/bin/uskn-harness"
   git -C "$W/origin" commit -q -am 'announce'
   update --yes >"$W/out" 2>&1
