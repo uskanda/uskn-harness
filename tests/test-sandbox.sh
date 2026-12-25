@@ -383,10 +383,10 @@ host_model_has_effort() {
 }
 
 # Hosts follow `stable`, the commit that passed the evals, as README says.
-hosts_follow_stable() {
+hosts_follow_main() {
   for s in "$ROOT"/hosts/*/settings.json; do
     r=$(json_values "$s" 'extraKnownMarketplaces.uskn-harness.source.ref')
-    if [ -n "$r" ] && [ "$r" != stable ]; then echo "$s follows $r"; return 1; fi
+    if [ -n "$r" ] && [ "$r" != main ]; then echo "$s follows $r"; return 1; fi
   done
 }
 
@@ -441,7 +441,7 @@ it "端末の設定は、sandboxの外で動かすコマンドを、確認なし
 it "配る設定と端末の設定のどれも、sandboxの中からすべてのUnixソケットへの接続を許さない" no_all_unix_sockets
 it "ユーザー層に置く設定は、新しいモデルで無視される最上位の effortLevel を持たない" user_layer_effort_per_model
 it "モデルを選ぶ端末の設定は、そのモデルの effort を modelSettings で指定する" host_model_has_effort
-it "端末の設定は、ハーネスのプラグインを stable の参照で追う" hosts_follow_stable
+it "端末の設定は、ハーネスのプラグインを main の参照で追う" hosts_follow_main
 it "git と gh をsandboxの外で動かす端末の設定は、sandboxの中から gh のトークンを読ませない" host_hides_gh_when_git_excluded
 it "テストが、\$TMPDIR の外に一時ファイルを作る書き方をしていない" tests_stay_in_tmpdir
 finish

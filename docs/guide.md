@@ -30,7 +30,7 @@
 3. プラグインを入れる。
 
 ```sh
-claude plugin marketplace add uskanda/uskn-harness#stable
+claude plugin marketplace add uskanda/uskn-harness#main
 claude plugin install uskn-harness@uskn-harness
 ```
 
@@ -382,7 +382,7 @@ Linuxでは、sandboxの中から開発サーバーのポートを開けない�
 - スキルの説明文を変えたら、`sh scripts/skill-trigger.sh HEAD` で、普段の言い方の依頼でスキルが呼ばれるかを確かめる。15件でおよそ15起動を使う。
 
 毎晩04:00に、Macで改善のループ（`sh scripts/loop.sh run`）が動く。
-ループは main の新しいコミットを評価し、合格すれば `stable` を進める。利用者の端末は `stable` を追うので、合格するまで新しい部品は届かない。
+ループは main の新しいコミットを評価し、合格すれば `stable` を進める。所有者の端末は `main` を追うので、新しい部品は `uskn-harness update` で評価の前に届く。`#stable` で登録した端末には、合格するまで届かない。
 ループが出す提案は、`loop/` のブランチのdraftのPRで届く。所有者がdraftを外すことが承認である。
 夜の評価は利用上限を使うので、手で評価を回すのは04:00の5時間前より前に終える。
 
@@ -391,7 +391,7 @@ Linuxでは、sandboxの中から開発サーバーのポートを開けない�
 | 症状 | 確かめること |
 |---|---|
 | `/spec --grill` が面談を始めない | `~/.claude/skills/grilling/` があるか。無ければ所有者が `uskn-harness install` |
-| スキルが古い | `stable` が進んだか。進んでいれば `uskn-harness update` |
+| スキルが古い | `uskn-harness update` を打ったか |
 | `AGENTS.md` が読まれない | `uskn-harness doctor`。`CLAUDE.md` があると読まれない |
 | pushが止まる | `make verify` の出力。`--no-verify` は使えない |
 | `make verify` が空の `HOME` で道具を見つけない | `harness.conf` の `test_path` |

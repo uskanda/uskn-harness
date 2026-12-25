@@ -289,7 +289,7 @@ PRとMRは、`make verify` が通り、所有者への確認点と残りの作�
 改善のループのPRは、この規則の対象でなく、常にdraftで出す。
 面談のスキルは、外部の `mattpocock/skills` の `grilling` を、版を固定して参照する。
 プラグインは `plugin/` に置く。このリポジトリがmarketplaceを兼ねる。
-利用者は `claude plugin marketplace add uskanda/uskn-harness#stable` で、`stable` の参照を追う。
+所有者の端末は `claude plugin marketplace add uskanda/uskn-harness#main` で、`main` の参照を追う。評価を通った版だけを使う端末は、`#stable` で登録する。
 
 ### 外部のスキルとプラグイン
 
@@ -352,7 +352,7 @@ Claude Codeのユーザー層の設定は `~/.claude/settings.json` の1つだ�
 - 端末の設定でも、sandboxの外で動かすコマンド（`excludedCommands`）を、確認なしの許可の一覧に入れない。git は別名で任意のコマンドを起動できるので、確認なしにsandboxの外で動いてしまう。
 - 端末の設定でも、すべてのUnixソケットへの接続（`allowAllUnixSockets`）を許さない。Dockerのソケットに届くと、端末を操作できる。要るソケットだけを `allowUnixSockets` に並べる（macOSだけで効く）。
 - effort は、最上位の `effortLevel` ではなく、モデルごとの `modelSettings` に書く。ユーザー層の最上位の `effortLevel` は、Opus 5.5 以降のモデルで無視される。
-- ハーネスのプラグインは、`stable` の参照で追う。
+- ハーネスのプラグインは、`main` の参照で追う。dotfilesも、cloneとmarketplaceを `main` に合わせる。
 
 公開できない値は、このリポジトリに書かず、端末の非公開の設定 `/usr/local/etc/uskn-harness/settings.json` に置く。
 非公開のリポジトリの名前や、LANのアドレスが、これに当たる。
