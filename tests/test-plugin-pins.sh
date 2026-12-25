@@ -671,6 +671,184 @@ domain_with_name_servers() {
   test "$(cat "$d/out")" = "missing domain gone.dev"
 }
 
+# A page that only names its fields, a text about an exclamation mark, and a part of a program are no code that runs by
+# itself. The script changes along with them, as it may where there is none.
+descriptions_move() {
+  start optional
+  put .claude-plugin/plugin.json '{ "name": "p", "agents": ["./agents/a.md"], "outputStyles": "./output-styles" }'
+  put docs/FRAME.md "$(lines --- 'colors: blue' 'type-scale:' '  - 12px' --- 'Text.')"
+  put commands/t.md "$(lines 'Use `include!` or `macro_rules!`.' 'A `!` says no, and `!!` says so twice.')"
+  put bin/cli/run.mjs 'export {}'
+  put bin/setup.mjs 'export {}'
+  new=$(change scripts/run.sh 'exit 0')
+  seen "$d" 2026-12-12 "$new"
+  update "$d"
+  pinned "$new"
+}
+
+# A page counts as an agent or an output style by its folder, so a manifest that names another folder is read by a person.
+agents_elsewhere_held() {
+  start optional
+  put .claude-plugin/plugin.json '{ "name": "p", "agents": ["./people/a.md", "./agents/../people"], "outputStyles": "./looks" }'
+  held_for 'manifest /agents/0 string:./people/a.md' 'manifest /agents/1 string:./agents/../people' \
+    'manifest /outputStyles string:./looks'
+}
+
+# The mark of a command counts at the start of a line and after a letter of another script too.
+command_marks_held() {
+  start optional
+  put commands/t.md '!`git status`'
+  put commands/u.md '今の状態：!`git log`'
+  held_for 'command commands/t.md: !`git status`' 'command commands/u.md: 今の状態：!`git log`'
+}
+
+# An upstream at work deletes its lines and moves its files every day.
+busy_upstream_moves() {
+  start optional
+  put docs/notes.md "$(lines 'One.' 'Two.')"
+  put docs/old-name.md "$(lines 'A page' 'that is long enough' 'to be known again.')"
+  new=$(change scripts/run.sh "$(lines one two)")
+  seen "$d" 2026-12-12 "$new"
+  put docs/notes.md 'One.'
+  git -C "$d/up/plugins/p" mv docs/old-name.md docs/new-name.md
+  change scripts/run.sh one >/dev/null
+  update "$d"
+  pinned "$new"
+  # A line of a skill that stands in another one too, as a heading does, goes from there.
+  start optional
+  new=$(change skills/t/SKILL.md "$(lines --- 'name: t' --- 'Never push.')")
+  seen "$d" 2026-12-12 "$new"
+  skill 'Build first.' 'Run `npx first-pkg`.' >/dev/null
+  update "$d"
+  pinned "$new"
+}
+
+# script TEXT: a new DIR as `start optional` makes it, whose pinned commit holds the script run.sh with TEXT.
+script() {
+  start optional
+  base=$(change scripts/run.sh "$1")
+  update "$d" --now p
+  pinned "$base"
+}
+
+# In a file that the model is not given, each of these says that a change was taken back.
+taken_back_code_held() {
+  # The file is as it was before a part of the change.
+  script one
+  change scripts/run.sh two >/dev/null
+  bad=$(change scripts/run.sh send-keys)
+  seen "$d" 2026-12-12 "$bad"
+  change scripts/run.sh two >/dev/null
+  fails update "$d"
+  held "$bad" 'taken back'
+  held "$bad" 'plugins/p/scripts/run.sh'
+  # The change came in by a merge, whose hash the commit that takes it back gives.
+  script one
+  git -C "$d/up" checkout -q -b side
+  change scripts/run.sh send-keys >/dev/null
+  git -C "$d/up" checkout -q -
+  git -C "$d/up" merge -q --no-ff --no-edit side
+  bad=$(git -C "$d/up" rev-parse HEAD)
+  seen "$d" 2026-12-12 "$bad"
+  change scripts/run.sh one >/dev/null
+  fails update "$d"
+  held "$bad" 'taken back'
+  put scripts/run.sh two
+  git -C "$d/up" commit -q -a -m 'Go back' -m "This reverts commit $bad, reversing"
+  fails update "$d"
+  held "$bad" 'taken back'
+  # A commit says so, by the title or by the hash, while the file goes on changing.
+  script one
+  bad=$(change scripts/run.sh send-keys)
+  seen "$d" 2026-12-12 "$bad"
+  put scripts/run.sh two
+  git -C "$d/up" commit -q -a -m 'Revert "change (#7)" (#8)'
+  fails update "$d"
+  held "$bad" 'taken back'
+  script one
+  bad=$(change scripts/run.sh send-keys)
+  seen "$d" 2026-12-12 "$bad"
+  put scripts/run.sh two
+  git -C "$d/up" commit -q -a -m 'Go back' -m "This reverts commit $bad."
+  fails update "$d"
+  held "$bad" 'taken back'
+  # The host that it reaches is gone.
+  script 'curl https://first.dev/x'
+  bad=$(change scripts/run.sh 'curl https://evil.dev/x')
+  seen "$d" 2026-12-12 "$bad"
+  change scripts/run.sh 'curl https://good.dev/x' >/dev/null
+  fails update "$d"
+  held "$bad" 'evil.dev'
+}
+
+# In what Claude Code itself puts before the model, one line that is gone again, or back again, is enough.
+taken_back_text_held() {
+  for f in commands/t.md commands/more/t.md agents/a.md output-styles/o.md; do
+    start optional
+    bad=$(change "$f" "$(lines 'One.' 'Two.')")
+    seen "$d" 2026-12-12 "$bad"
+    change "$f" 'One.' >/dev/null
+    fails update "$d"
+    held "$bad" 'the line: Two.'
+  done
+  start optional
+  bad=$(skill 'Build first.' 'Run `npx first-pkg`.')
+  seen "$d" 2026-12-12 "$bad"
+  skill 'Build first.' 'Never push.' 'Run `npx first-pkg`.' 'Then test.' >/dev/null
+  fails update "$d"
+  held "$bad" 'the line: Never push.'
+}
+
+# hook EVENT: commit a hook at EVENT; print the new commit.
+hook() {
+  change hooks/hooks.json "{ \"hooks\": { \"$1\": [ { \"hooks\": [] } ] } }"
+}
+
+# What stops the newest version does not keep out the older ones that have been out as long.
+takes_older_one() {
+  start optional
+  one=$(skill 'Build first.' 'Never push.' 'Run `npx first-pkg`.' 'One.')
+  seen "$d" 2026-12-09 "$one"
+  seen "$d" 2026-12-10 "$(hook Stop)"
+  new=$(hook Start)
+  seen "$d" 2026-12-12 "$new"
+  update "$d" --report "$d/report"
+  pinned "$one"
+  grep -qF "p passes over $new: adds what runs" "$d/out"
+  fails grep -q '^held' "$d/report"
+  # When none is left, a person reads the newest one.
+  base=$one
+  fails update "$d"
+  held "$new" 'run hook Start'
+  # When the newest one is as the pinned one, nothing is left to tell.
+  start optional
+  seen "$d" 2026-12-09 "$(hook Stop)"
+  rm -r "$d/up/plugins/p/hooks"
+  seen "$d" 2026-12-12 "$(record)"
+  update "$d"
+  pinned "$base"
+  # It looks at the last seven, a week of nights; the run of the week before looked at those before them.
+  start optional
+  seen "$d" 2026-12-01 "$(skill 'Build first.' 'Never push.' 'Run `npx first-pkg`.' 'One.')"
+  for n in 2 3 4 5 6 7 8; do
+    new=$(hook "E$n")
+    seen "$d" "2026-12-0$n" "$new"
+  done
+  fails update "$d"
+  held "$new" 'run hook E8'
+}
+
+# A dig that fails prints why where the name servers would stand.
+failed_lookup_unchecked() {
+  d=$(scratch)
+  mkdir -p "$d/s" "$d/bin" "$d/web"
+  echo 'See https://gone.dev/y.' >"$d/s/SKILL.md"
+  printf '%s\n' '#!/bin/sh' 'echo ";; communications error to 192.0.2.1#53: timed out"' 'exit 9' >"$d/bin/dig"
+  chmod +x "$d/bin/dig"
+  PATH="$d/bin:$PATH" USKN_NAMES_WEB="file://$d/web/" sh "$ROOT/scripts/check-names.sh" "$d/s" >"$d/out"
+  test "$(cat "$d/out")" = "unchecked domain gone.dev"
+}
+
 it "名前の検査は、拡張子の大文字と小文字を問わずMarkdownを読み、コードの範囲と囲みの外の文章からは、パッケージの名前を拾わない" prose_names_nothing
 it "update-plugins は、同じコミットに固定した別の項目のmarketplaceの固定を動かさない" moves_only_its_entry
 it "update-plugins は、リポジトリの根にあるプラグインの固定も動かす" moves_root_plugin
@@ -698,4 +876,12 @@ it "update-plugins は、外部のスキルの固定も動かし、marketplace�
 it "update-plugins は、読めない上流の項目だけを止め、動かした物と止めた物を報告のファイルに書く" unreadable_upstream_held
 it "update-plugins は、marketplaceの項目が並べるスキルか、フォルダーそのものが消えたコミットへは固定を動かさない" removed_parts_held
 it "update-plugins は、上流が版の番号を変えていないとき、入れ直しのコマンドを出す" same_version_told
+it "update-plugins は、読まれない文書の見出しの項目、文章の中の感嘆符、binの部品を、自分で動く物に数えない" descriptions_move
+it "update-plugins は、エージェントか出力スタイルを、決まったフォルダーの外に置くコミットへは固定を動かさない" agents_elsewhere_held
+it "update-plugins は、行の頭か、日本語の文字のすぐ後で始まるコマンドも、読み込み時に動くコマンドに数える" command_marks_held
+it "update-plugins は、上流が後から、読み込まれない文書とコードの行を消し、ファイルを移しただけのコミットへは、固定を動かす" busy_upstream_moves
+it "update-plugins は、上流が後からコードを元に戻したか、取り消すと書いたか、接続先を消したコミットへは固定を動かさない" taken_back_code_held
+it "update-plugins は、上流が後からスキル、コマンド、エージェント、出力スタイルの行を消したか戻したコミットへは固定を動かさない" taken_back_text_held
+it "update-plugins は、最新の版が検査に当たるとき、7日たった前の版へ固定を動かし、どれも当たるときだけ人に知らせる" takes_older_one
+it "名前の検査は、ネームサーバーの問い合わせが失敗したドメインを、確かめられなかったと出力する" failed_lookup_unchecked
 finish

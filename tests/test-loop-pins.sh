@@ -343,6 +343,25 @@ stopped_run_reported_once() {
   test "$(calls "$w" '^issue create ')" = 3
 }
 
+# An upstream that goes on changing brings other files into the same reason every week.
+detail_not_told_again() {
+  w=$(world)
+  commit "$w/up" p/a.sh one >/dev/null
+  commit "$w/up" p/b.sh one >/dev/null
+  night "$w" 2026-12-01
+  rm "$w/up/p/a.sh"
+  commit "$w/up" p/c.sh two >/dev/null
+  night "$w" 2026-12-08
+  test "$(calls "$w" '^pr create ')" = 0
+  test "$(calls "$w" '^issue create ')" = 1
+  grep -q 'taken back.*p/a\.sh' "$w/log/body"
+  rm "$w/up/p/b.sh"
+  commit "$w/up" p/c.sh three >/dev/null
+  night "$w" 2026-12-15
+  night "$w" 2026-12-22
+  test "$(calls "$w" '^issue create ')" = 1
+}
+
 it "夜のループは、外部のスキルとプラグインの上流の新しいコミットを見つけた日を記録し、読めない上流は飛ばす" records_new_commits
 it "INV-12：夜のループが外部の固定を動かすPRは、固定の2つのファイルだけを変え、1つずつ、週に1回まで出る" proposes_pins_alone
 it "INV-12：夜のループは、外部の固定を動かすPRを、検査がすべて通った後に、自分がpushしたコミットのままでだけマージする" merges_checked_commit
@@ -353,4 +372,5 @@ it "外部の固定を動かすPRを1週間マージできないとき、夜の�
 it "検査に当たって固定を動かさなかった版を、夜のループが理由ごとに1回だけissueで知らせ、上流の文章を囲みの中に置く" held_reported_once
 it "動かさなかった理由が同じでも、人が固定を動かした後と、90日たった後には、夜のループがもう一度知らせる" held_reported_again
 it "固定を動かす実行が途中で止まったとき、夜のループは何も動かさず、1回だけ知らせて、次の夜にやり直す" stopped_run_reported_once
+it "動かさなかった理由が同じで、当たったファイルだけが違うとき、夜のループはもう一度知らせない" detail_not_told_again
 finish
