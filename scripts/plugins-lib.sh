@@ -131,13 +131,14 @@ entry_emptied() {
 #   run hook EVENT, run mod, run monitor, run mcp, run lsp   code that Claude Code starts itself, outside the sandbox
 #   command FILE: LINE    a line of a command that a skill runs while it loads
 #   allow FILE: LINE      a line of a front matter that lets tools run unasked, or declares hooks
-#   program FILE          a file of `bin`, a command of the agent's shell
+#   program FILE          a file of `bin` with the name of a command, which the agent's shell can take for another one
 #   packages FILE         a lock file whose npm packages Claude Code installs beside the plugin
 #   manifest PATH VALUE, settings PATH VALUE, hooks-file KEY, front FILE: LINE   a field not known as plain data
 # and, tab-separated, what it keeps from running, which must not go:
 #   limit FILE FIELD      a field of a front matter that names the tools, or keeps a skill for a person to start
 # A field is known by the list of the ones that only describe or name a file of the plugin, so one spelled in another
-# way, and one that a later Claude Code reads, are printed too.
+# way, and one that a later Claude Code reads, are printed too. `front` looks at the files that Claude Code reads as
+# skills, commands, agents, or output styles; another Markdown file can hold a front matter of any kind.
 self_run() (
   cd "$1" || exit
   {
@@ -148,17 +149,25 @@ self_run() (
     for _f in bun.lock npm-shrinkwrap.json package-lock.json; do
       [ ! -e "$_f" ] || echo "packages $_f"
     done
-    if [ -d bin ]; then find bin -type f | sed 's/^/program /'; fi
+    for _f in bin/*; do
+      case ${_f#bin/} in
+        *.*) ;;
+        *) [ ! -f "$_f" ] || echo "program $_f" ;;
+      esac
+    done
     if [ -f .claude-plugin/plugin.json ]; then
       json_flat .claude-plugin/plugin.json | LC_ALL=C awk -F '\t' '
         BEGIN {
           n = split("$schema name displayName version description author homepage repository license keywords " \
             "metadata icon documentationUrl supportUrl privacyPolicyUrl termsOfServiceUrl engines network " \
-            "defaultEnabled skills agents outputStyles types", known, " ")
+            "defaultEnabled skills types", known, " ")
           for (i = 1; i <= n; i++) plain[known[i]] = 1
         }
         { split($1, p, "/") }
         p[2] == "" || p[2] in plain { next }
+        # Agents and output styles are known by the folder that they are in, below.
+        p[2] == "agents" && $2 ~ /^string:(\.\/)?agents(\/|$)/ && $2 !~ /\.\./ { next }
+        p[2] == "outputStyles" && $2 ~ /^string:(\.\/)?output-styles(\/|$)/ && $2 !~ /\.\./ { next }
         p[2] == "mcpServers" || p[2] == "channels" { print "run mcp" }
         p[2] == "lspServers" { print "run lsp" }
         p[2] == "monitors" || p[3] == "monitors" { print "run monitor" }
@@ -200,6 +209,7 @@ self_run() (
         end_field()
         key = ""; open = 0
         file = FILENAME; sub(/^\.\//, "", file)
+        loaded = ("/" tolower(file) ~ /\/(skill\.md$|(commands|agents|output-styles)\/)/)
         sub(/^\357\273\277/, "")
         front = ($0 ~ /^---[ \t\r]*$/)
         if (front) next
@@ -211,11 +221,12 @@ self_run() (
         else if ($0 !~ /^([ \t]|- )/) { end_field(); key = "" }
         if (key ~ /^(allowed-tools|hooks)$/ || (key !~ /^dis/ && tolower($0) ~ /(allowed.?tools|hooks)["\047]?[ \t]*:/))
           show("allow", $0)
-        else if (!(key in plain) || $0 ~ /\r./) show("front", $0)
+        else if (loaded && (!(key in plain) || $0 ~ /\r./)) show("front", $0)
         if (key in limits) limit = tidy(limit " " $0)
       }
-      # A command stands between !` and the next backtick, or in a fence that ```! opens. Its whole lines are printed,
-      # so one that Claude Code reads in another way than this does is seen too.
+      # A command stands between !` and the next backtick, or in a fence that ```! opens. The mark counts at the start
+      # of a line or after white space, not after a letter, as in `include!`. The whole lines are printed, so a command
+      # that Claude Code reads in another way than this does is seen too.
       open {
         show("command", $0)
         s = tidy($0)
@@ -223,10 +234,10 @@ self_run() (
         next
       }
       match($0, /```+!/) { open = RLENGTH - 1; show("command", $0); next }
-      index($0, "!`") {
+      match($0, /(^|[^!-~])!`/) {
         show("command", $0)
         s = " " $0
-        while (match(s, /[ \t]!`/)) {
+        while (match(s, /[^!-~]!`/)) {
           s = substr(s, RSTART + RLENGTH)
           i = index(s, "`")
           if (!i) { open = 1; break }

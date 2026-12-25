@@ -126,7 +126,8 @@ while read -r kind name; do
   # A registry's 404, or a file a test's registry lacks, means the package does not exist; anything else, such as a
   # rate limit or a server error, is unchecked. A domain exists when its host answers at all, or when it has name
   # servers (its top name may have no address, as githubusercontent.com); it does not when its name cannot be
-  # looked up and it has no name servers. Only the first byte is asked for, so a large page does not time out.
+  # looked up and it has no name servers. A dig that fails, as one that times out, says neither, though it prints
+  # why. Only the first byte is asked for, so a large page does not time out.
   verdict=unchecked
   for try in 1 2; do
     code=0
@@ -136,7 +137,9 @@ while read -r kind name; do
         0:* | *:[1-5]??) verdict=exists ;;
         *)
           if command -v dig >/dev/null 2>&1; then
-            if [ -n "$(dig +short NS "$name" 2>/dev/null)" ]; then
+            if ! servers=$(dig +short NS "$name" 2>/dev/null); then
+              :
+            elif [ -n "$servers" ]; then
               verdict=exists
             elif [ "$code" = 6 ] || [ "$code" = 37 ]; then
               verdict=missing

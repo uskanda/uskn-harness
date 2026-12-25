@@ -175,7 +175,7 @@ open_issue() {
         }
         print "~~~~~~~~"
       }
-      ++n <= 40 { s = substr($7, 1, 300); gsub(/~~~+/, "~~", s); print s }
+      ++n <= 40 { s = substr($7 ($8 == "" ? "" : ": " $8), 1, 300); gsub(/~~~+/, "~~", s); print s }
       n == 41 { print "（ほかにもある。make update-plugins が全部を出す）" }
       END { print "~~~~~~~~" }
     ' "$tmp/report"
