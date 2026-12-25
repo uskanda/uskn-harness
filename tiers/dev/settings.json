@@ -53,7 +53,7 @@
     ],
     "allow": [
       "$defaults",
-      "Pushing commits to non-default feature branches and opening or updating merge/pull requests in the user's own repos on gl.uskan.dev and github.com/uskanda is routine. This does not cover force-push, pushing to main, merging, or deploying"
+      "Pushing commits to non-default feature branches and opening or updating merge/pull requests in the user's own repos on gl.uskan.dev and github.com/uskanda is routine. This entry by itself does not cover force-push, pushing to main, merging, or deploying; a host's settings may cover a named case of them"
     ]
   }
 }
