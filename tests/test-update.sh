@@ -27,6 +27,22 @@ setup_env() {
   chmod +x "$W/bin/claude"
 }
 
+# unregistered_claude: a stand-in claude on which the harness's marketplace and plugin are not registered yet, as
+# on a machine where only the settings declare the marketplace: update fails until add, and update until install.
+unregistered_claude() {
+  cat >"$W/bin/claude" <<EOF
+#!/bin/sh
+echo "\$*" >>"$W/claude.log"
+case "\$*" in
+  "plugin marketplace add "*) touch "$W/market" ;;
+  "plugin install "*) touch "$W/plugin" ;;
+  "plugin marketplace update "*) test -e "$W/market" || { echo "Marketplace not found" >&2; exit 1; } ;;
+  "plugin update "*) test -e "$W/plugin" || { echo "Plugin not found" >&2; exit 1; } ;;
+esac
+EOF
+  chmod +x "$W/bin/claude"
+}
+
 # new_commit: a commit on origin's main that the clone does not have yet.
 new_commit() {
   echo next >"$W/origin/next.txt"
@@ -63,6 +79,15 @@ runs_pulled_version() {
   git -C "$W/origin" commit -q -am 'announce'
   update --yes >"$W/out" 2>&1
   grep -q pulled-version-runs "$W/out"
+}
+
+registers_when_missing() {
+  setup_env
+  unregistered_claude
+  update --yes >"$W/out" 2>&1
+  grep -qx 'plugin marketplace add uskanda/uskn-harness#main' "$W/claude.log"
+  grep -qx 'plugin install uskn-harness@uskn-harness' "$W/claude.log"
+  grep -q 'nothing to trust' "$W/out"
 }
 
 dirty_clone_refused() {
@@ -150,6 +175,7 @@ refused_under_claude() {
 
 it "update は、cloneに最新のmainを取り込み、install、marketplace の更新、プラグインの更新をこの順に行う" pulls_installs_updates
 it "update は、取り込んだ後の版の uskn-harness で残りを行う" runs_pulled_version
+it "update は、marketplace とプラグインが未登録のとき、main の参照で登録してプラグインを入れる" registers_when_missing
 it "update は、cloneの作業ツリーにコミットしていない変更があるとき、何も取り込まず何も書かずに失敗する" dirty_clone_refused
 it "update は、cloneが main 以外のブランチにあるとき、何も取り込まず何も書かずに失敗する" other_branch_refused
 it "update は、cloneが detached のとき、main に切り替えて最新のmainを取り込む" detached_follows_main
