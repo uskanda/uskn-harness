@@ -781,6 +781,19 @@ taken_back_code_held() {
   held "$bad" 'evil.dev'
 }
 
+# A maintainer who takes a bad line out by hand, among other changes, says what it was.
+called_malicious_held() {
+  for message in 'Remove the Malicious line' 'Rotate the keys of a compromised account'; do
+    script one
+    bad=$(change scripts/run.sh "$(lines one send-keys)")
+    seen "$d" 2026-12-12 "$bad"
+    put scripts/run.sh "$(lines one two)"
+    git -C "$d/up" commit -q -a -m 'Mend it' -m "$message."
+    fails update "$d"
+    held "$bad" 'taken back'
+  done
+}
+
 # In what Claude Code itself puts before the model, one line that is gone again, or back again, is enough.
 taken_back_text_held() {
   for f in commands/t.md commands/more/t.md agents/a.md output-styles/o.md; do
@@ -881,6 +894,7 @@ it "update-plugins は、エージェントか出力スタイルを、決まっ�
 it "update-plugins は、行の頭か、日本語の文字のすぐ後で始まるコマンドも、読み込み時に動くコマンドに数える" command_marks_held
 it "update-plugins は、上流が後から、読み込まれない文書とコードの行を消し、ファイルを移しただけのコミットへは、固定を動かす" busy_upstream_moves
 it "update-plugins は、上流が後からコードを元に戻したか、取り消すと書いたか、接続先を消したコミットへは固定を動かさない" taken_back_code_held
+it "update-plugins は、悪意のある物が入っていたと、上流が後からコミットに書いたとき、その前のコミットへは固定を動かさない" called_malicious_held
 it "update-plugins は、上流が後からスキル、コマンド、エージェント、出力スタイルの行を消したか戻したコミットへは固定を動かさない" taken_back_text_held
 it "update-plugins は、最新の版が検査に当たるとき、7日たった前の版へ固定を動かし、どれも当たるときだけ人に知らせる" takes_older_one
 it "名前の検査は、ネームサーバーの問い合わせが失敗したドメインを、確かめられなかったと出力する" failed_lookup_unchecked
