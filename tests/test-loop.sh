@@ -435,6 +435,22 @@ agent_settings_hide_config() {
   grep -qx 'sandbox.allowUnsandboxedCommands=false' "$w/paths"
 }
 
+# The agent gets no MCP tools: neither the connectors of the person's claude.ai account, which --setting-sources does not
+# keep out (docs/assumptions.md), nor a server of Claude Code's own. They can write outside this machine, and what an
+# eval measures would change with them.
+agent_without_mcp_tools() {
+  w=$(world)
+  mkdir "$w/work"
+  echo 'hello' >"$w/prompt"
+  in_world "$w" sh "$AGENT" "$w/work" "$w/prompt"
+  json_paths "$w/work/.claude/settings.local.json" >"$w/paths"
+  cat "$w/paths" "$w/log/args"
+  grep -qx 'disableClaudeAiConnectors=true' "$w/paths"
+  grep -qxF 'permissions.deny[]=mcp__*' "$w/paths"
+  # The start reads the settings of the working folder, which hold these.
+  grep -qE -- '--setting-sources [a-z,]*local' "$w/log/args"
+}
+
 no_api_key() {
   w=$(world)
   seen "$w" 1.0.0 model-old
@@ -1049,6 +1065,31 @@ audit_keeps_home_out() {
   sed -n '/^## 2つの監査/,$p' "$w/log/body" | grep -q '載せない'
 }
 
+# A home folder whose name looks like a mail address is still seen: masking the addresses does not hide it first.
+audit_keeps_address_home_out() {
+  w=$(trigger_world)
+  c=$(ref "$w" refs/heads/stable)
+  mkdir -p "$w/home/me@corp.example"
+  home=$(cd "$w/home/me@corp.example" && pwd)
+  echo "stale line in $home/.claude/CLAUDE.md" >"$w/audit"
+  (HOME="$home" in_world "$w" sh "$LOOP" audits "$c") >"$w/report"
+  cat "$w/report"
+  fails grep -q 'CLAUDE.md' "$w/report"
+  grep -q '載せない' "$w/report"
+}
+
+# Claude Code tells the agent the account's mail address: the public issue shows none, and keeps the rest of the text.
+audit_hides_addresses() {
+  w=$(trigger_world)
+  c=$(ref "$w" refs/heads/stable)
+  echo '宛先はsome.one+x@mail.example.comです。hyperframes@uskn-harness と textlint@16.1.4 は残る。' >"$w/audit"
+  in_world "$w" sh "$LOOP" audits "$c" >"$w/report"
+  cat "$w/report"
+  fails grep -q 'mail.example' "$w/report"
+  fails grep -q 'some.one' "$w/report"
+  grep -q '宛先は（.*）です。hyperframes@uskn-harness と textlint@16.1.4 は残る。' "$w/report"
+}
+
 # A run that ended with the API's error (the sign-in, the usage limit) measured nothing: no case is graded.
 skill_trigger_api_error_unmeasured() {
   w=$(trigger_world)
@@ -1178,6 +1219,7 @@ it "版の更新のエージェントへの依頼は、出て7日たっていな
 it "ループのエージェントの起動は、gitとGitHubの認証情報を渡さず、1回の費用の上限を付ける" agent_without_credentials
 it "ループのエージェントの起動は、使える道具を名前で渡し、権限のモードに頼らない" agent_tools_listed
 it "ループのエージェントの設定は、作業フォルダーの外の読み取りを拒否し、gitとGitHubのCLIの向け先の変数を持つ" agent_settings_hide_config
+it "ループのエージェントの設定は、所有者のclaude.aiのコネクターを読み込ませず、MCPの道具をすべて拒否する" agent_without_mcp_tools
 it "ループの起動の環境に、APIキーの変数が無い" no_api_key
 it "所有者の指定がある部品は、退役の提案に出ない" kept_part_not_proposed
 it "所有者の指定がある部品も評価され、結果が報告に出る" kept_part_still_measured
@@ -1211,6 +1253,8 @@ it "モデルが前回の実行と違うとき、部品の測り直しの報告�
 it "stable のスキルの説明文が変わったとき、スキルが呼ばれるかの試験が走り、issueで出る" skill_trigger_on_new_description
 it "モデルが前回の実行と違うとき、追随の報告が2つの監査の結果を含み、監査の起動は編集できない" audits_on_new_model
 it "監査の結果が個人のホームフォルダーを指すとき、追随の報告はその本文を載せない" audit_keeps_home_out
+it "メールアドレスの形をした名前のホームフォルダーを監査の結果が指すときも、追随の報告はその本文を載せない" audit_keeps_address_home_out
+it "監査の結果がメールアドレスを含むとき、追随の報告はその文字列を伏せて、残りの本文を載せる" audit_hides_addresses
 it "スキルが呼ばれるかの試験の起動がAPIの誤りで終わったとき、どの依頼も採点せず、測れなかったと書く" skill_trigger_api_error_unmeasured
 it "監査の結果が長いときは、issueに収まるように切り、切ったことを書く" audit_cut_is_marked
 it "モデルを確かめる起動がAPIの誤りで終わったとき、ループはその誤りと返事をログに書き、出力を残す" probe_limit_logged

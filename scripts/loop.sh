@@ -235,7 +235,8 @@ json_result() {
 # They propose changes and apply none (INV-12): their starts have no tool that writes (no edits, no Bash), and the
 # working tree is thrown away.
 # The issue is public, so the starts read no auto memory, the reads outside the working tree stay blocked
-# (scripts/loop-agent.sh), and a result that names the person's home folder is left out.
+# (scripts/loop-agent.sh), and a result that names the person's home folder is left out. Claude Code tells its agent
+# the account's mail address, so every mail address in a result is masked.
 audits() {
   atmp=$(mktemp -d "${TMPDIR:-/tmp}/uskn-audits.XXXXXX")
   wt=$atmp/tree
@@ -254,7 +255,10 @@ audits() {
     echo "$audit" >"$atmp/prompt"
     sh "$here/loop-agent.sh" "$wt" "$atmp/prompt" --disallowedTools Edit,Write,NotebookEdit,Bash \
       --settings "$atmp/settings.json" >"$atmp/out" 2>&1 || true
-    json_result "$atmp/out" | sed "s|$wt_abs|.|g; s|$wt|.|g" >"$atmp/full"
+    json_result "$atmp/out" | sed "s|$wt_abs|.|g; s|$wt|.|g" >"$atmp/said"
+    # In the C locale: in a UTF-8 one, the letters around an address, such as Japanese, count as part of it.
+    LC_ALL=C sed 's/[A-Za-z0-9._%+-]\{1,\}@[A-Za-z0-9-][A-Za-z0-9.-]*\.[A-Za-z]\{2,\}/（メールアドレス）/g' "$atmp/said" \
+      >"$atmp/full"
     head -c 20000 "$atmp/full" >"$atmp/result"
     echo
     echo "### \`$audit\`"
@@ -263,8 +267,9 @@ audits() {
       echo "APIの誤りで終わり、測れなかった。"
     elif [ ! -s "$atmp/result" ]; then
       echo "結果が無かった。"
-    elif { [ -n "${HOME:-}" ] && grep -qF "$HOME" "$atmp/result"; } || grep -q -e '/Users/' -e '[~]/' "$atmp/result"; then
-      echo "結果が個人のフォルダーを指すので、本文を載せない（$(wc -l <"$atmp/result" | tr -d ' ')行）。手で打って読む。"
+    # The home folder is looked for before the masking, which can change its name.
+    elif { [ -n "${HOME:-}" ] && grep -qF "$HOME" "$atmp/said"; } || grep -q -e '/Users/' -e '[~]/' "$atmp/said"; then
+      echo "結果が個人のフォルダーを指すので、本文を載せない（$(wc -l <"$atmp/said" | tr -d ' ')行）。手で打って読む。"
     else
       cat "$atmp/result"
       if [ "$(wc -c <"$atmp/full")" -gt 20000 ]; then
