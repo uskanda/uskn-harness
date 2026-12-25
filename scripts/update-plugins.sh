@@ -161,7 +161,8 @@ taken_back_files() {
   ' | LC_ALL=C sort
 }
 
-# taken_back_commits: the commits since that say that they revert one of the change, by its title or by its hash.
+# taken_back_commits: the commits since that say that they revert one of the change, by its title or by its hash, or that
+# something malicious came in.
 taken_back_commits() {
   {
     git -C "$d" log --format='%H %s' "$old..$new" -- "$path"
@@ -174,6 +175,7 @@ taken_back_commits() {
     function title(s) { sub(/ \(#[0-9]+\)$/, "", s); return s }
     $0 == "since" { later = 1; next }
     !later { hash[$1] = 1; sub(/^[0-9a-f]+ /, ""); titles[title($0)] = 1; next }
+    tolower($0) ~ /malicious|malware|backdoor|trojan|compromised|hijacked/ { print "a commit: " $0; next }
     /^Revert "/ {
       s = title($0); sub(/^Revert "/, "", s); sub(/"$/, "", s)
       if (title(s) in titles) print "a commit: " $0
