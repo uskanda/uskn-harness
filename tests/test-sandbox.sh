@@ -86,6 +86,13 @@ trust_denied() {
   done
 }
 
+update_denied() {
+  for s in $SHIPPED; do
+    bash_denied "$s" "uskn-harness update"
+    bash_denied "$s" "sh ~/.local/share/uskn-harness/bin/uskn-harness update --yes"
+  done
+}
+
 trust_record_edits_denied() {
   for s in $SHIPPED; do
     json_has "$s" 'permissions.deny[]' 'Edit(~/.claude/uskn-harness/**)' || { echo "$s lets the agent edit the records"; return 1; }
@@ -415,6 +422,7 @@ it "INV-09：配る設定のどれも、設定ファイルへのエージェン�
 it "INV-09：配る設定のどれも、エージェントによる uskn-harness install と uskn-harness init の実行を拒否する" install_init_denied
 it "dev の設定は、sandboxを外す再実行を、毎回の確認に回す規則を持たない" dev_unsandboxed_retry_follows_mode
 it "配る設定のどれも、エージェントによる uskn-harness trust の実行を拒否し、doctor --counts は拒否しない" trust_denied
+it "INV-09：配る設定のどれも、install を含む uskn-harness update のエージェントによる実行を拒否する" update_denied
 it "配る設定のどれも、エージェントによる信頼の記録とinstallの記録の書き換えを拒否する" trust_record_edits_denied
 it "dev の設定は、接続先を制限しない" dev_network_open
 it "macOSの dev の設定は、手元のポートを開くことを許す" dev_local_binding
