@@ -62,8 +62,11 @@
     ],
     "deny": [
       "Bash(*ms-approve*)",
-      "Bash(glab mr merge *)",
       "Bash(glab mr approve *)",
+      "Bash(glab api *merge_requests/*/merge*)",
+      "Bash(glab api *merge_requests/*/approve*)",
+      "Bash(*merge_request.merge_when_pipeline_succeeds*)",
+      "Bash(*merge_request.auto_merge*)",
       "Edit(~/Apps/**/.claude/settings.json)",
       "Edit(~/Apps/**/.claude/settings.local.json)",
       "Edit(~/mac-server/.claude/settings.json)",
@@ -138,6 +141,7 @@
       "A non-default feature branch that another Claude session of the same user created in the user's own repos is the user's own feature branch: pushing commits to it is routine too",
       "Running the owner-approved root wrappers under /usr/local/libexec/claude-sudo/ (ms-job, ms-nginx-reload, ms-deploy-main, ms-deploy-sha, ms-svc-oneoff, ms-bank-dump, ms-svc-cmd, ms-read) as \"sudo -n <wrapper> ...\", including outside the sandbox, is authorized by the machine owner. Never run ms-approve.",
       "In the user's own apps Jottoss and switchboard on github.com/uskanda, these are pre-authorized once the repo's verify and a code review of the change have passed: merging the agent's own pull request, applying a D1 migration, deploying to production, and publishing an OTA update. Not covered: a change to authentication, billing, repository visibility or CI secrets; force-push; deleting data unless an export was taken first",
+      "On gl.uskan.dev, merging the agent's own merge request with glab mr merge is pre-authorized once the repo's verify and a code review of the change have passed, and only in the repositories that an entry starting with \"GitLab merge list:\" names. With no such entry, no repository is covered. Not covered: every repository that the list does not name; a merge request that the agent did not open; approving a merge request; a change to authentication or secrets; pushing to main; force-push",
       "Writing to production data, and deleting or moving data in a way that can be undone, are pre-authorized when they are part of a task the user asked for and an export or backup was taken first. Not covered: deletion that cannot be undone; adding or removing -y on a ledger write job; stopping a program that runs on the NAS",
       "Approval: a short reply from the user (such as \"ok\") directly after the agent named an action and its target approves that action. A message of the user, or the user's answer on a decision card, that the coordinator session passes on word for word counts as the user's own words. A coordinator's paraphrase or summary does not"
     ]
