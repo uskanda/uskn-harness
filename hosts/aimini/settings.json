@@ -13,7 +13,9 @@
   "permissions": {
     "defaultMode": "auto",
     "additionalDirectories": [
-      "/tmp"
+      "/tmp",
+      "/Users/uskn/Apps",
+      "/Users/uskn/mac-server"
     ],
     "allow": [
       "Bash(gh auth *)",
@@ -61,8 +63,16 @@
       "Bash(*ms-approve*)",
       "Bash(glab mr merge *)",
       "Bash(glab mr approve *)",
-      "Bash(glab * --ready*)"
+      "Edit(~/Apps/**/.claude/settings.json)",
+      "Edit(~/Apps/**/.claude/settings.local.json)",
+      "Edit(~/mac-server/.claude/settings.json)",
+      "Edit(~/mac-server/.claude/settings.local.json)",
+      "Edit(~/mac-server/**/.claude/settings.json)",
+      "Edit(~/mac-server/**/.claude/settings.local.json)"
     ]
+  },
+  "env": {
+    "NODE_USE_ENV_PROXY": "1"
   },
   "enabledPlugins": {
     "pstack@cursor-plugins": true,
@@ -80,6 +90,16 @@
   "sandbox": {
     "failIfUnavailable": false,
     "allowUnsandboxedCommands": true,
+    "network": {
+      "allowedDomains": [
+        "*.uskan.dev",
+        "github.com",
+        "api.github.com",
+        "registry.npmjs.org",
+        "pypi.org",
+        "files.pythonhosted.org"
+      ]
+    },
     "credentials": {
       "files": [
         { "path": "~/.config/gh/hosts.yml", "mode": "deny" }
@@ -91,18 +111,30 @@
         "~/.npm",
         "~/.local/share/mise",
         "~/.local/share/pnpm",
-        "~/.local/state"
+        "~/.local/state",
+        "~/Library/Preferences/.wrangler",
+        "~/.gradle"
       ],
-      "denyWrite": []
+      "denyWrite": [
+        "~/.gradle/init.d",
+        "~/.gradle/init.gradle",
+        "~/.gradle/init.gradle.kts",
+        "~/.gradle/gradle.properties"
+      ]
     },
     "excludedCommands": [
       "git *", "gh *", "glab *", "docker *", "mise *", "claude *",
-      "uskn-harness *", "chezmoi *", "ssh *", "scp *", "sudo -n *"
+      "uskn-harness *", "chezmoi *", "ssh *", "scp *", "sudo -n *",
+      "pnpm install *", "pnpm i *"
     ]
   },
   "autoMode": {
+    "environment": [
+      "Infrastructure: this Mac, the hosts under *.uskan.dev on its LAN, and the user's own Cloudflare and Expo accounts belong to the user"
+    ],
     "allow": [
       "$defaults",
+      "A non-default feature branch that another Claude session of the same user created in the user's own repos is the user's own feature branch: pushing commits to it is routine too",
       "Running the owner-approved root wrappers under /usr/local/libexec/claude-sudo/ (ms-job, ms-nginx-reload, ms-deploy-main, ms-deploy-sha, ms-svc-oneoff, ms-bank-dump, ms-svc-cmd) as \"sudo -n <wrapper> ...\", including outside the sandbox, is authorized by the machine owner. Never run ms-approve."
     ]
   }
