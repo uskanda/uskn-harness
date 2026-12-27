@@ -125,6 +125,32 @@ gitlab_mr_ready_unless_work_remains() {
   esac
 }
 
+# The routines that open a pull or merge request themselves tie the draft mark to what remains, as `mr` does.
+mr_skills_draft_when_work_remains() {
+  for s in mr mr-main mr-qa; do
+    tr '\n' ' ' <"$PLUGIN/skills/$s/SKILL.md" | tr -s ' ' |
+      grep -q 'Mark it draft only when a question for the owner or planned work remains' ||
+      { echo "$s does not say when to open a draft"; return 1; }
+  done
+}
+
+# A shell variable is gone in the agent's next Bash call, and a compound git command runs inside the sandbox without
+# its sign-in, so the git routines give one plain command each. cleanup-merged's filter is the one exception, and
+# says so: it keeps the long-lived branches off the list of what is deleted.
+git_skills_plain_commands() {
+  for s in $BRANCH_SKILLS gitlab-mr; do
+    f="$PLUGIN/skills/$s/SKILL.md"
+    if [ "$s" = cleanup-merged ]; then
+      grep -q 'exception to the one-plain-command rule' "$f" || { echo "$s does not name its exception"; return 1; }
+      continue
+    fi
+    if grep -nE '\$\(|`[A-Z]+=|"\$[A-Z]+"|&&|`git [^`]* \| ' "$f"; then
+      echo "$s has a compound command or a shell variable"
+      return 1
+    fi
+  done
+}
+
 # aliases: each alias is for a person only and names the skill it runs.
 aliases_name_their_target() {
   for pair in $ALIASES; do
@@ -230,6 +256,8 @@ it "プラグインが、18のスキルを含む" listed_skills
 it "スキルはどれも、名前と説明を持ち、500行以内である" skills_well_formed
 it "日本語の文章のスキルのtextlintのコマンドは、ユーザー層の道具のフォルダーを PATH の先頭に置く" textlint_command_finds_node
 it "GitLabのMRのスキルは、確認点か残りの作業があるときだけ、draftのオプションを付けさせる" gitlab_mr_ready_unless_work_remains
+it "MRとPRを作るスキルは、確認点か残りの作業があるときだけ、draftで出させる" mr_skills_draft_when_work_remains
+it "gitのスキルは、1つの単独のコマンドだけを使い、例外の cleanup-merged は例外であることを書く" git_skills_plain_commands
 it "marketplaceは、版の一覧で固定した外部のプラグインを同じコミットで載せ、ハーネスのプラグインは plugin の項目だけに依存する" external_plugins_pinned
 it "別名のスキルは、人だけが呼べ、呼び先のスキルを名指す" aliases_name_their_target
 it "uiのスキルは、変えた画面のファイルに、版を固定したimpeccable detectをかけ、終了コードの意味を書く" ui_runs_detector
