@@ -19,7 +19,8 @@ Write Japanese that a reader understands on the first pass and that a tool can c
 - Prefer ordinary Japanese words to katakana loanwords when an ordinary word exists: 設定 over コンフィグ,
   確認 over チェック in prose. Keep proper names and command names as they are, in backquotes.
 - Do not write emphasis words that carry no fact: 非常に, 大幅に, しっかり, 適切に. Write the number or the condition.
-- Write numbers in half-width digits. Use full-width 「、」「。」 and half-width parentheses only inside code.
+- Write numbers in half-width digits. Use full-width 「、」「。」 and full-width parentheses in prose;
+  half-width parentheses are for code.
 - A heading is a noun phrase without a period.
 
 ## Structure

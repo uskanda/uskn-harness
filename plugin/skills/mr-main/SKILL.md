@@ -15,7 +15,9 @@ branch, the repository has no release step: stop and say so.
    `glab mr create --source-branch <integration> --target-branch <default>`. On GitHub:
    `gh pr create --head <integration> --base <default>`.
 3. The title names the release; the body lists the changes from step 1 in words a user understands.
-4. Open it ready for review, and give the user the URL.
+4. Open it ready for review. Mark it draft only when a question for the owner or planned work remains, and start
+   the description with what remains.
+5. Give the user the URL.
 
 ## Branches
 

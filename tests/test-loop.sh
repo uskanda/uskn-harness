@@ -1257,6 +1257,30 @@ live_lock_kept() {
   fails test -e "$w/clone/.harness/loop/lock"
 }
 
+# A lock is not taken over while the run may go on: what the killed run started is still there, or the clock was
+# corrected, which moves the start time that `ps` gives. Both need `ps`, which a sandbox can close.
+doubtful_lock_kept() {
+  # The group of this test stands for the group of what the killed run started.
+  group=$(ps -o pgid= -p $$ 2>/dev/null | tr -d ' ' || true)
+  [ -n "$group" ] || return 0
+  w=$(lock_world)
+  sh -c 'echo $$' >"$w/clone/.harness/loop/lock/pid"
+  echo "$group" >"$w/clone/.harness/loop/lock/group"
+  if in_world "$w" sh "$LOOP" run; then return 1; fi
+  fails test -e "$w/log/args"
+  # The number can belong to another group later: after a day, the lock goes.
+  touch -t 202601010000 "$w/clone/.harness/loop/lock"
+  in_world "$w" sh "$LOOP" run
+  test -s "$w/log/args"
+  now=$(LC_ALL=C TZ=UTC ps -o lstart= -p $$)
+  w=$(lock_world)
+  echo $$ >"$w/clone/.harness/loop/lock/pid"
+  # The same time with other seconds.
+  printf '%s\n' "$now" | awk '{ sub(/:[0-9][0-9] /, (/:30 / ? ":31 " : ":30 ")); print }' >"$w/clone/.harness/loop/lock/started"
+  if in_world "$w" sh "$LOOP" run; then return 1; fi
+  test -d "$w/clone/.harness/loop/lock"
+}
+
 # A run that stops after its follow-up and re-measurement issues: the next run does not open them again.
 reports_not_twice() {
   w=$(world)
@@ -1356,6 +1380,7 @@ it "監査が途中で止まったとき、追随の報告は、結果が無か�
 it "版の更新のエージェントに、調べられなかった項目と理由を答えさせ、その返事をループの端末に残し、報告には場所だけを書く" versions_agent_answer_kept
 it "止まった実行が残したロックを、次の実行が外して動く" dead_lock_taken_over
 it "動いている実行のロックは残し、2つ目の実行は何も起動せずに終わる" live_lock_kept
+it "止まった実行が起動した物が残る間と、時計が少し直された後は、ロックを外さない" doubtful_lock_kept
 it "夜の途中で止まった実行の後も、追随と部品の測り直しのissueを二重に開かない" reports_not_twice
 it "評価の報告は、費用の上限で止まった起動を、ほかの不合格と分けて数える" budget_stop_counted
 finish

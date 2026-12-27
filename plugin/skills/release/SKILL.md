@@ -13,8 +13,8 @@ repository's language, Japanese by default.
 ## The next tag
 
 1. `git fetch --tags origin` and `git fetch origin <default>`.
-2. `YM=$(TZ=Asia/Tokyo date '+%y.%m')`. This month's tags match `v$YM.*`.
-3. The new tag is `v$YM.X`, where `X` is the largest existing `X` plus one, or `1` when the month has none
+2. `env TZ=Asia/Tokyo date '+%y.%m'` prints this month as `YY.MM`. List its tags with `git tag -l 'vYY.MM.*'`.
+3. The new tag is `vYY.MM.X`, where `X` is the largest existing `X` plus one, or `1` when the month has none
    (example: `v26.09.2`).
 
 ## Steps
@@ -22,7 +22,7 @@ repository's language, Japanese by default.
 1. If `git tag --points-at origin/<default>` already lists a `vYY.MM.X` tag, create no new tag. If a release exists
    for it (`gh release view <tag>` or `glab release view <tag>`), report it and stop; otherwise create only the
    release for that tag (step 4).
-2. The previous tag: `git tag -l 'v[0-9][0-9].[0-9][0-9].*' | sort -V | tail -n 1`.
+2. The previous tag: the first line of `git tag -l --sort=-v:refname 'v[0-9][0-9].[0-9][0-9].*'`.
 3. The notes, from `git log --oneline <previous>..origin/<default>`: one line per change a user notices, in words a
    user understands. Keep a leading `#<issue>`. Leave out merge commits and formatting-only changes.
 4. Create the tag and the release:
