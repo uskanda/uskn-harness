@@ -924,7 +924,7 @@ compare_result_per_effort() {
 
 # trigger_world: print a world whose plugin has two skill-trigger cases, and whose claude stand-in answers
 # `claude plugin eval` (W/log/eval: its arguments; W/no-json: it writes no result) and the two audits
-# (W/audit: the text of their result).
+# (W/audit: the text of their result; W/audit-out: all that their start prints).
 trigger_world() {
   w=$(world)
   for c in alpha-call-1 alpha-skip-1; do
@@ -959,6 +959,7 @@ EOF
     cat <<'EOF'
 case $prompt in
   */doctor*|*/claude-api*)
+    if [ -f "$W/audit-out" ]; then cat "$W/audit-out"; exit 1; fi
     r=$(cat "$W/audit" 2>/dev/null || echo "audit finding: an old instruction")
     printf '{"type":"result","result":"%s","total_cost_usd":0.01,"modelUsage":{"%s":{}}}\n' "$r" "$(cat "$W/model")"
     exit 0
@@ -1118,6 +1119,21 @@ audit_cut_is_marked() {
   grep -q '以下を切った' "$w/report"
 }
 
+# An audit that stopped before its end says why, and is not reported as one that had nothing to say.
+audit_stop_noted() {
+  w=$(trigger_world)
+  c=$(ref "$w" refs/heads/stable)
+  echo '{"type":"result","subtype":"error_max_budget_usd","is_error":true,"total_cost_usd":5.2}' >"$w/audit-out"
+  in_world "$w" sh "$LOOP" audits "$c" >"$w/report"
+  cat "$w/report"
+  grep -q '費用の上限' "$w/report"
+  fails grep -q '結果が無かった' "$w/report"
+  echo '{"type":"result","subtype":"error_max_turns","is_error":true,"total_cost_usd":0.2}' >"$w/audit-out"
+  in_world "$w" sh "$LOOP" audits "$c" >"$w/report"
+  cat "$w/report"
+  grep -q 'error_max_turns' "$w/report"
+}
+
 # The model's probe at the usage limit: the run says so, with what the start answered, and keeps all it printed.
 probe_limit_logged() {
   w=$(world)
@@ -1163,6 +1179,106 @@ versions_agent_budget_noted() {
   in_world "$w" sh "$LOOP" run
   grep '^issue create ' "$w/log/gh" | grep -q '版の更新'
   grep -q '費用の上限' "$w/log/body"
+}
+
+# The version list's agent is asked to say what kept it from checking an entry. Its answer can hold text from outside
+# pages and the issue is public, so the answer stays on the loop's machine and the issue says where.
+versions_agent_answer_kept() {
+  w=$(world)
+  stale_entry "$w"
+  seen "$w" 2.0.0 model-a
+  echo '{"type":"result","subtype":"success","result":"upstream unreachable: proxy refused","total_cost_usd":0.1}' >"$w/versions-out"
+  in_world "$w" sh "$LOOP" run
+  cat "$w/log/body"
+  grep -q 'what stopped you' "$w/log/prompts-full"
+  grep -q 'upstream unreachable' "$w/clone/.harness/loop/versions.out"
+  grep -q 'versions\.out' "$w/log/body"
+  fails grep -q 'upstream unreachable' "$w/log/body"
+}
+
+# lock_world: print a world with a lock left in the loop's state folder, without what a run writes into it.
+lock_world() {
+  w=$(world)
+  seen "$w" 2.0.0 model-a
+  mkdir "$w/clone/.harness/loop/lock"
+  echo "$w"
+}
+
+# A run that was killed, or cut by a power loss, leaves its lock: the next run takes it over.
+dead_lock_taken_over() {
+  # The process that held the lock is gone.
+  w=$(lock_world)
+  sh -c 'echo $$' >"$w/clone/.harness/loop/lock/pid"
+  in_world "$w" sh "$LOOP" run 2>"$w/err"
+  cat "$w/err"
+  grep -q 'lock' "$w/err"
+  test -s "$w/log/args"
+  fails test -e "$w/clone/.harness/loop/lock"
+  # After a restart, another process can have its number: it started at another time. `ps` may be closed in a sandbox.
+  if [ -n "$(ps -o lstart= -p $$ 2>/dev/null)" ]; then
+    w=$(lock_world)
+    echo $$ >"$w/clone/.harness/loop/lock/pid"
+    echo 'Thu Jan  1 00:00:00 1970' >"$w/clone/.harness/loop/lock/started"
+    in_world "$w" sh "$LOOP" run
+    test -s "$w/log/args"
+  fi
+  # A lock without a number, as an older version left it, is taken over after a day.
+  w=$(lock_world)
+  touch -t 202601010000 "$w/clone/.harness/loop/lock"
+  in_world "$w" sh "$LOOP" run
+  test -s "$w/log/args"
+}
+
+# The lock of a run that goes on is kept, and the second run starts nothing.
+live_lock_kept() {
+  w=$(lock_world)
+  echo $$ >"$w/clone/.harness/loop/lock/pid"
+  if in_world "$w" sh "$LOOP" run 2>"$w/err"; then return 1; fi
+  grep -q 'another run holds' "$w/err"
+  test -d "$w/clone/.harness/loop/lock"
+  fails test -e "$w/log/args"
+  # A lock just made, before its number is written.
+  w=$(lock_world)
+  if in_world "$w" sh "$LOOP" run 2>"$w/err"; then return 1; fi
+  test -d "$w/clone/.harness/loop/lock"
+  # A run writes its own number, that of a process that is there while its agents run.
+  w=$(world)
+  seen "$w" 2.0.0 model-a
+  sed '$d' "$w/bin/claude" >"$w/bin/claude.new"
+  {
+    printf 'cp "$W/clone/.harness/loop/lock/pid" "$W/log/pid"\n'
+    printf 'kill -0 "$(cat "$W/log/pid")" && touch "$W/log/alive"\n'
+    sed -n '$p' "$w/bin/claude"
+  } >>"$w/bin/claude.new"
+  mv "$w/bin/claude.new" "$w/bin/claude"
+  chmod +x "$w/bin/claude"
+  in_world "$w" sh "$LOOP" run
+  test -e "$w/log/alive"
+  fails test -e "$w/clone/.harness/loop/lock"
+}
+
+# A lock is not taken over while the run may go on: what the killed run started is still there, or the clock was
+# corrected, which moves the start time that `ps` gives. Both need `ps`, which a sandbox can close.
+doubtful_lock_kept() {
+  # The group of this test stands for the group of what the killed run started.
+  group=$(ps -o pgid= -p $$ 2>/dev/null | tr -d ' ' || true)
+  [ -n "$group" ] || return 0
+  w=$(lock_world)
+  sh -c 'echo $$' >"$w/clone/.harness/loop/lock/pid"
+  echo "$group" >"$w/clone/.harness/loop/lock/group"
+  if in_world "$w" sh "$LOOP" run; then return 1; fi
+  fails test -e "$w/log/args"
+  # The number can belong to another group later: after a day, the lock goes.
+  touch -t 202601010000 "$w/clone/.harness/loop/lock"
+  in_world "$w" sh "$LOOP" run
+  test -s "$w/log/args"
+  now=$(LC_ALL=C TZ=UTC ps -o lstart= -p $$)
+  w=$(lock_world)
+  echo $$ >"$w/clone/.harness/loop/lock/pid"
+  # The same time with other seconds.
+  printf '%s\n' "$now" | awk '{ sub(/:[0-9][0-9] /, (/:30 / ? ":31 " : ":30 ")); print }' >"$w/clone/.harness/loop/lock/started"
+  if in_world "$w" sh "$LOOP" run; then return 1; fi
+  test -d "$w/clone/.harness/loop/lock"
 }
 
 # A run that stops after its follow-up and re-measurement issues: the next run does not open them again.
@@ -1260,6 +1376,11 @@ it "監査の結果が長いときは、issueに収まるように切り、切�
 it "モデルを確かめる起動がAPIの誤りで終わったとき、ループはその誤りと返事をログに書き、出力を残す" probe_limit_logged
 it "版の更新のエージェントがAPIの誤りで終わったとき、issueもPRも出さず、次の実行でやり直す" versions_agent_limit_retried
 it "版の更新のエージェントが費用の上限で止まったとき、報告にそう書く" versions_agent_budget_noted
+it "監査が途中で止まったとき、追随の報告は、結果が無かったとは書かず、止まった理由を書く" audit_stop_noted
+it "版の更新のエージェントに、調べられなかった項目と理由を答えさせ、その返事をループの端末に残し、報告には場所だけを書く" versions_agent_answer_kept
+it "止まった実行が残したロックを、次の実行が外して動く" dead_lock_taken_over
+it "動いている実行のロックは残し、2つ目の実行は何も起動せずに終わる" live_lock_kept
+it "止まった実行が起動した物が残る間と、時計が少し直された後は、ロックを外さない" doubtful_lock_kept
 it "夜の途中で止まった実行の後も、追随と部品の測り直しのissueを二重に開かない" reports_not_twice
 it "評価の報告は、費用の上限で止まった起動を、ほかの不合格と分けて数える" budget_stop_counted
 finish

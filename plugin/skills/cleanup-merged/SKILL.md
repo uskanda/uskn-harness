@@ -18,6 +18,8 @@ The base is `$ARGUMENTS` when given, otherwise the integration branch (see Branc
      | grep -vxE "$(git branch --show-current)|<default>|<integration>|<qa>|main|master|develop"
    ```
 
+   Run it as it is, an exception to the one-plain-command rule for git: the filter keeps the long-lived branches
+   off the list, and it reads local branches only, so it needs no sign-in.
 3. If nothing is listed, say so and stop.
 4. Show the list and ask whether to delete all of them; the user may name a subset.
 5. On approval, `git branch -d <branch>` for each. If git refuses one as not fully merged, leave it and report it.

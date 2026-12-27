@@ -14,7 +14,9 @@ branch, stop and say so.
    `merge_request.remove_source_branch`: the branch goes on to the integration branch afterward. On GitHub, push
    with `git push -u origin HEAD`, then `gh pr create --base <qa> --fill`.
 3. Say in the description that this is for QA and that the branch is kept.
-4. Open it ready for review, and give the user the URL.
+4. Open it ready for review. Mark it draft only when a question for the owner or planned work remains, and start
+   the description with what remains.
+5. Give the user the URL.
 
 ## Branches
 

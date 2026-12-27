@@ -231,6 +231,14 @@ json_result() {
   '
 }
 
+# stop_text REASON: put a reason of stop_reason (scripts/loop-lib.sh) in the reports' words.
+stop_text() {
+  case $1 in
+    budget) echo "費用の上限（${USKN_LOOP_BUDGET:-5}ドル）" ;;
+    *) echo "誤り（${1}）" ;;
+  esac
+}
+
 # audits STABLE: run the two audits of Claude Code on a working tree of STABLE, and print the report's section.
 # They propose changes and apply none (INV-12): their starts have no tool that writes (no edits, no Bash), and the
 # working tree is thrown away.
@@ -265,6 +273,8 @@ audits() {
     echo
     if grep -q '"api_error_status" *: *[0-9]' "$atmp/out"; then
       echo "APIの誤りで終わり、測れなかった。"
+    elif stopped=$(stop_reason "$atmp/out") && [ -n "$stopped" ] && [ "$stopped" != "no result" ]; then
+      echo "$(stop_text "$stopped")で途中で止まり、結果を出さなかった。"
     elif [ ! -s "$atmp/result" ]; then
       echo "結果が無かった。"
     # The home folder is looked for before the masking, which can change its name.
@@ -362,6 +372,8 @@ write its lock file with \`npm install --package-lock-only --before=$(days_befor
 Update the entry's ref, checksum, and checked date (today is $today). Download and compute a checksum yourself;
 never copy one from a web page. When that release is the pinned one, update only the checked date. Edit files
 only; do not commit or push.
+When you cannot check an entry, as when its upstream cannot be reached, leave all of it as it is, its checked date
+included. End with an answer that names each such entry and what stopped you.
 EOF
   wt=$tmp/tree
   git -C "$root" worktree add -q --detach "$wt" "$1"
@@ -380,15 +392,18 @@ EOF
   fi
   stopped=$(stop_reason "$tmp/agent.out")
   if [ -n "$stopped" ]; then
-    case $stopped in
-      budget) why="費用の上限（${USKN_LOOP_BUDGET:-5}ドル）" ;;
-      *) why="誤り（$stopped）" ;;
-    esac
     {
       echo
-      echo "エージェントは${why}で途中で止まった。項目の更新は終わっていないかもしれない。"
+      echo "エージェントは$(stop_text "$stopped")で途中で止まった。項目の更新は終わっていないかもしれない。"
     } >>"$tmp/body"
   fi
+  # The answer can hold text from outside pages and the reports are public, so they only say where it is.
+  mkdir -p "$state/loop"
+  cp "$tmp/agent.out" "$state/loop/versions.out"
+  {
+    echo
+    echo "調べられなかった項目とその理由は、エージェントの返事にある。返事は、ループの端末の \`.harness/loop/versions.out\` に残した。"
+  } >>"$tmp/body"
   if [ "$had_local" = no ]; then
     rm -f "$wt/.claude/settings.local.json"
     rmdir "$wt/.claude" 2>/dev/null || true
@@ -431,15 +446,75 @@ Test-Exempt: config: 版の一覧の値だけを変える"
   rm -rf "$tmp"
 }
 
+# started PID: print when the process started, or nothing when it is gone or `ps` cannot be run.
+started() {
+  LC_ALL=C TZ=UTC ps -o lstart= -p "$1" 2>/dev/null || true
+}
+
+# seconds TIME: print the time that `started` gave as seconds since 1970, with the date of GNU or of macOS; nothing
+# for no time, which GNU's date reads as today.
+seconds() {
+  [ -n "$1" ] || return 0
+  LC_ALL=C TZ=UTC date -d "$1" +%s 2>/dev/null || LC_ALL=C TZ=UTC date -j -f '%a %b %e %T %Y' "$1" +%s 2>/dev/null || true
+}
+
+# day_old PATH: succeed when PATH was made a day ago or earlier.
+day_old() {
+  [ -n "$(find "$1" -prune -mtime +0 2>/dev/null)" ]
+}
+
+# lock_left LOCK: succeed when the run that made LOCK is gone, as after a kill or a power loss.
+lock_left() {
+  _pid=$(cat "$1/pid" 2>/dev/null || true)
+  # A lock without a number was made just now, or by an older version.
+  if [ -z "$_pid" ]; then day_old "$1"; return; fi
+  if ! kill -0 "$_pid" 2>/dev/null; then
+    # The run's shell is gone, but what it started may go on: its process group is asked too, for a day at most,
+    # since another process can have the group's number later.
+    _group=$(cat "$1/group" 2>/dev/null || true)
+    [ -z "$_group" ] || ! kill -0 "-$_group" 2>/dev/null || day_old "$1"
+    return
+  fi
+  # Another process can have the number, as after a restart: it started at another time. The time that `ps` gives
+  # can move with a correction of the clock, so a small difference is the same process.
+  _then=$(seconds "$(cat "$1/started" 2>/dev/null || true)")
+  _now=$(seconds "$(started "$_pid")")
+  [ -n "$_then" ] && [ -n "$_now" ] || return 1
+  _apart=$((_now - _then))
+  [ "${_apart#-}" -gt 600 ]
+}
+
+# take_lock LOCK: make LOCK, taking it over when it was left. The second folder lets one run at a time do that, so
+# a run cannot remove the lock that another has just made.
+take_lock() {
+  if [ -d "$1" ] && lock_left "$1"; then
+    if [ -d "$1.over" ] && day_old "$1.over"; then rmdir "$1.over" 2>/dev/null || true; fi
+    mkdir "$1.over" 2>/dev/null || return 1
+    if lock_left "$1"; then
+      say "the run that made $1 is gone; its lock is taken over"
+      rm -rf "$1"
+    fi
+    _made=0
+    mkdir "$1" 2>/dev/null || _made=1
+    rmdir "$1.over"
+    return "$_made"
+  fi
+  mkdir "$1" 2>/dev/null
+}
+
 run() {
   state_dir
   mkdir -p "$state/loop"
-  if ! mkdir "$state/loop/lock" 2>/dev/null; then
-    say "another run holds $state/loop/lock"
+  lock=$state/loop/lock
+  if ! take_lock "$lock"; then
+    say "another run holds $lock"
     return 1
   fi
-  cleanup="$state/loop/lock"
+  cleanup=$lock
   trap 'rm -rf $cleanup' EXIT INT TERM
+  started $$ >"$lock/started"
+  { ps -o pgid= -p $$ 2>/dev/null || true; } | tr -d ' ' >"$lock/group"
+  echo $$ >"$lock/pid"
   # The user layer's inventory, by kind and count alone, as an issue when a kind grew (README「ユーザー層の棚卸し」).
   sh "$here/loop-inventory.sh" "$state/loop" "$gh" issue create --repo "$(repo_slug)" || true
 

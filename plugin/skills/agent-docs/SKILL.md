@@ -24,7 +24,8 @@ An agent reads every line of an instruction file on every task. Each line must e
 - The front matter has `name` (the folder's name) and a `description` that says what the skill does and when to
   use it, in one or two sentences. The description decides when the skill loads.
 - Keep `SKILL.md` under 500 lines. Move long references to files beside it and say when to read them.
-- Write steps in order, each one an action with a visible result.
+- Where the order matters, write numbered steps, each one an action with a visible result. Elsewhere, write the
+  outcome, the constraints, and how to check the result.
 - Set `disable-model-invocation: true` for a skill that stands for a person's decision.
 
 ## Handoff notes
