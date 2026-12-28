@@ -25,6 +25,8 @@ SHA=3d3c42e5aac5ba805825da76410c181273ba90b1
 #                 start end with the API's error instead, `budget` with the stop at the cost limit (and `budget`
 #                 in `answer`, a fail); W/probe, when it is there, is all the start of the model's probe prints, and
 #                 W/versions-out all the start of the version list's agent prints
+#                 W/bin/finder stands in for scripts/find-versions.js (W/log/finder: its arguments): it finds a newer
+#                 release, and changes the list only with W/bump there; with W/stuck, it finds nothing it can use
 #   W/log         args, env, prompts (first lines), prompts-full, gh (arguments), body (the body files gh was given)
 world() {
   w=$(scratch)
@@ -93,6 +95,7 @@ case $prompt in
     ;;
   *versions.txt*)
     if [ -f "$W/versions-out" ]; then cat "$W/versions-out"; exit 1; fi
+    if [ -f "$W/agent-edits" ]; then sh "$W/agent-edits"; fi
     if [ -f "$W/bump" ]; then sed 's/ 2026-01-01 / 2026-12-12 /' versions.txt >v.tmp && mv v.tmp versions.txt; fi
     ;;
 esac
@@ -109,7 +112,18 @@ while [ $# -gt 0 ]; do
   shift
 done
 EOF
-  chmod +x "$w/bin/claude" "$w/bin/gh"
+  cat >"$w/bin/finder" <<EOF
+#!/bin/sh
+W=$w
+EOF
+  cat >>"$w/bin/finder" <<'EOF'
+printf '%s\n' "$*" >>"$W/log/finder"
+[ "$1" = move ] || exit 0
+if [ -f "$W/stuck" ]; then printf 'stuck\tactions/old\t上流に接続できなかった\n'; exit 0; fi
+if [ -f "$W/bump" ]; then sed 's/ 2026-01-01 / 2026-12-12 /' "$2/versions.txt" >"$W/v.tmp" && mv "$W/v.tmp" "$2/versions.txt"; fi
+printf 'moved\tactions/old\tv1.0.0\tv1.1.0\t2026-11-01\n'
+EOF
+  chmod +x "$w/bin/claude" "$w/bin/gh" "$w/bin/finder"
   echo "$w"
 }
 
@@ -117,7 +131,7 @@ EOF
 in_world() {
   _w=$1
   shift
-  USKN_LOOP_ROOT="$_w/clone" USKN_LOOP_CLAUDE="$_w/bin/claude" USKN_LOOP_GH="$_w/bin/gh" \
+  USKN_LOOP_ROOT="$_w/clone" USKN_LOOP_CLAUDE="$_w/bin/claude" USKN_LOOP_GH="$_w/bin/gh" USKN_LOOP_FINDER="$_w/bin/finder" \
     USKN_EVAL_TASKS="$_w/tasks" USKN_LOOP_TODAY=$TODAY USKN_LOOP_REPO=owner/repo USKN_LOOP_PAUSE=0 "$@"
 }
 
@@ -1196,6 +1210,77 @@ versions_agent_answer_kept() {
   fails grep -q 'upstream unreachable' "$w/log/body"
 }
 
+# The releases are looked for outside the agent, which cannot reach them: it gets what was found, and the report too.
+versions_found_outside() {
+  w=$(world)
+  stale_entry "$w"
+  seen "$w" 2.0.0 model-a
+  touch "$w/bump"
+  in_world "$w" sh "$LOOP" run
+  grep -q '^move ' "$w/log/finder"
+  grep -q 'actions/old.*v1\.0\.0.*v1\.1\.0' "$w/log/prompts-full"
+  grep -q 'actions/old.*v1\.0\.0.*v1\.1\.0' "$w/log/body"
+  # The tags of the upstreams are written down every night, so the days have run when an entry is due.
+  w=$(world)
+  seen "$w" 2.0.0 model-a
+  in_world "$w" sh "$LOOP" run
+  grep -q '^seen ' "$w/log/finder"
+  fails grep -q '^move ' "$w/log/finder"
+}
+
+# The pins are what the script found: the agent's own edits to them, and to what CI runs, are dropped.
+versions_agent_keeps_pins() {
+  w=$(world)
+  stale_entry "$w"
+  seen "$w" 2.0.0 model-a
+  touch "$w/bump"
+  cat >"$w/agent-edits" <<'EOF'
+echo "action actions/evil 0000000000000000000000000000000000000000 - 2026-12-12 - -" >>versions.txt
+mkdir -p .github/workflows tools/evil
+echo evil >.github/workflows/evil.yml
+echo evil >tools/evil/package.json
+echo "adapted to the new release" >docs/adapted.md
+EOF
+  in_world "$w" sh "$LOOP" run
+  b=loop/versions-$TODAY
+  git -C "$w/origin.git" ls-tree -r --name-only "$b"
+  git -C "$w/origin.git" show "$b:docs/adapted.md" | grep -q adapted
+  git -C "$w/origin.git" show "$b:versions.txt" | grep -q "actions/old $SHA - $TODAY"
+  fails git -C "$w/origin.git" grep -q evil "$b"
+}
+
+# Nothing found: no agent is started for it, and the issue says why.
+versions_stuck_reported() {
+  w=$(world)
+  stale_entry "$w"
+  seen "$w" 2.0.0 model-a
+  touch "$w/stuck"
+  in_world "$w" sh "$LOOP" run
+  grep '^issue create ' "$w/log/gh" | grep -q '版の更新'
+  grep -q 'actions/old.*上流に接続できなかった' "$w/log/body"
+  fails grep -q 'versions.txt' "$w/log/prompts-full"
+}
+
+# What could not be found is looked for again every night, as after a night without the network. The issue comes once
+# for the same reasons, and what already went out in a pull request does not go out again.
+versions_stuck_retried() {
+  w=$(world)
+  stale_entry "$w"
+  seen "$w" 2.0.0 model-a
+  touch "$w/stuck"
+  in_world "$w" sh "$LOOP" run
+  in_world "$w" sh "$LOOP" run
+  test "$(grep -c '^move ' "$w/log/finder")" = 2
+  test "$(grep -c '^issue create ' "$w/log/gh")" = 1
+  rm "$w/stuck"
+  touch "$w/bump"
+  in_world "$w" sh "$LOOP" run
+  test "$(grep -c '^pr create ' "$w/log/gh")" = 1
+  in_world "$w" sh "$LOOP" run
+  test "$(grep -c '^move ' "$w/log/finder")" = 3
+  test "$(grep -c '^pr create ' "$w/log/gh")" = 1
+}
+
 # lock_world: print a world with a lock left in the loop's state folder, without what a run writes into it.
 lock_world() {
   w=$(world)
@@ -1378,6 +1463,10 @@ it "版の更新のエージェントがAPIの誤りで終わったとき、issu
 it "版の更新のエージェントが費用の上限で止まったとき、報告にそう書く" versions_agent_budget_noted
 it "監査が途中で止まったとき、追随の報告は、結果が無かったとは書かず、止まった理由を書く" audit_stop_noted
 it "版の更新のエージェントに、調べられなかった項目と理由を答えさせ、その返事をループの端末に残し、報告には場所だけを書く" versions_agent_answer_kept
+it "版の更新は、新しい版をエージェントの外で調べ、見つけた版をエージェントと報告に渡し、上流のタグを毎晩記録する" versions_found_outside
+it "版の更新のPRの固定は、エージェントの外で調べた値のままで、エージェントが固定とCIに加えた変更を含まない" versions_agent_keeps_pins
+it "版の更新で新しい版を1つも調べられなかったとき、エージェントを起動せず、理由をissueで出す" versions_stuck_reported
+it "調べられなかった項目は毎晩調べ直し、同じ理由のissueは1回だけ開き、PRに出した項目は二度出さない" versions_stuck_retried
 it "止まった実行が残したロックを、次の実行が外して動く" dead_lock_taken_over
 it "動いている実行のロックは残し、2つ目の実行は何も起動せずに終わる" live_lock_kept
 it "止まった実行が起動した物が残る間と、時計が少し直された後は、ロックを外さない" doubtful_lock_kept
