@@ -13,6 +13,7 @@
 #        loop.sh remeasure COMMIT        print the results of leaving each part out, and the retirement proposals
 #        loop.sh audits COMMIT           print the results of the two audits on COMMIT
 #   USKN_LOOP_GH     the GitHub CLI (default: gh)
+#   USKN_LOOP_FINDER a stand-in for scripts/find-versions.js (for tests)
 #   USKN_LOOP_REPO   owner/name on GitHub (default: read from the remote origin)
 #   USKN_EVAL_REPO   where the eval tasks are cloned from (default: origin's address with -evals added)
 #   USKN_EVAL_TASKS  a checkout of the eval tasks to use as it is
@@ -344,39 +345,35 @@ follow() {
   rm -rf "$tmp"
 }
 
-# versions MAIN STABLE: when the version list has stale entries, an agent updates them in a working tree of its
-# own. Its change goes out as a draft pull request with the eval results; no change, as an issue.
-versions() {
-  tmp=$(mktemp -d "${TMPDIR:-/tmp}/uskn-versions-loop.XXXXXX")
-  git -C "$root" show "$1:versions.txt" >"$tmp/versions.txt"
-  stale "$tmp/versions.txt" >"$tmp/stale"
-  if [ ! -s "$tmp/stale" ] || cmp -s "$tmp/stale" "$state/loop/versions-reported"; then
-    rm -rf "$tmp"
-    return 0
+# finder ARGS...: run scripts/find-versions.js without the person's credentials, with the node and the npm that
+# install put in the user layer when they are there.
+finder() {
+  if [ -n "${USKN_LOOP_FINDER:-}" ]; then
+    "$USKN_LOOP_FINDER" "$@"
+  else
+    (PATH="${HOME:-}/.claude/uskn-harness/tools/bin:$PATH" && export PATH && scrubbed node "$here/find-versions.js" "$@")
   fi
-  {
-    echo "\`versions.txt\` の次の項目は、確かめた日付が${STALE_DAYS}日より古い（名前、参照、確かめた日付）。"
-    echo
-    sed 's/^/- /' "$tmp/stale"
-  } >"$tmp/body"
+}
+
+# PINNED: what only finder writes in the version loop's change: the pins, and what CI runs.
+PINNED="versions.txt tools .github"
+
+# versions_agent: let an agent adapt the working tree $wt to the pins that finder moved. Fail when it did not run to the end, with the working tree removed.
+versions_agent() {
   cat >"$tmp/prompt" <<EOF
-Update the stale entries of versions.txt in this repository. Read AGENTS.md first.
-These entries were last checked more than $STALE_DAYS days ago (name, ref, checked date):
+The pins of versions.txt in this repository were moved to newer releases. Read AGENTS.md first.
+A script did that, outside your sandbox, which reaches no upstream. It took the newest release that has been
+out for $WAIT_DAYS days, checked each download, and wrote the lock files with \`npm install --package-lock-only --before=$(days_before "$today" "$WAIT_DAYS")\`.
+What it found:
 
-$(cat "$tmp/stale")
+$(cat "$tmp/found.md")
 
-For each one, find the newest release from its upstream that has been out for $WAIT_DAYS days: published on or before
-$(days_before "$today" "$WAIT_DAYS"), by the date that its registry or its release page gives. Pass over a newer release, and never go
-back to an older one than the pinned one. For an npm package, the packages it brings in wait as long:
-write its lock file with \`npm install --package-lock-only --before=$(days_before "$today" "$WAIT_DAYS")\`.
-Update the entry's ref, checksum, and checked date (today is $today). Download and compute a checksum yourself;
-never copy one from a web page. When that release is the pinned one, update only the checked date. Edit files
-only; do not commit or push.
-When you cannot check an entry, as when its upstream cannot be reached, leave all of it as it is, its checked date
-included. End with an answer that names each such entry and what stopped you.
+Find what else in the repository depends on a release that moved, such as a setting, a
+script, a test, or a document that names the old one or relies on what the new one changed, and adapt it. Change
+nothing when nothing needs it. Leave versions.txt, tools/, and .github/ as they are: your edits there are dropped.
+Edit files only; do not commit or push.
+End with an answer that names what you adapted, and what you could not check and what stopped you.
 EOF
-  wt=$tmp/tree
-  git -C "$root" worktree add -q --detach "$wt" "$1"
   had_local=no
   [ -e "$wt/.claude/settings.local.json" ] && had_local=yes
   sh "$here/loop-agent.sh" "$wt" "$tmp/prompt" >"$tmp/agent.out" 2>&1 || true
@@ -394,7 +391,7 @@ EOF
   if [ -n "$stopped" ]; then
     {
       echo
-      echo "エージェントは$(stop_text "$stopped")で途中で止まった。項目の更新は終わっていないかもしれない。"
+      echo "エージェントは$(stop_text "$stopped")で途中で止まった。新しい版に合わせる変更は、終わっていないかもしれない。"
     } >>"$tmp/body"
   fi
   # The answer can hold text from outside pages and the reports are public, so they only say where it is.
@@ -402,17 +399,83 @@ EOF
   cp "$tmp/agent.out" "$state/loop/versions.out"
   {
     echo
-    echo "調べられなかった項目とその理由は、エージェントの返事にある。返事は、ループの端末の \`.harness/loop/versions.out\` に残した。"
+    echo "エージェントが合わせた所と、確かめられなかった所は、エージェントの返事にある。返事は、ループの端末の \`.harness/loop/versions.out\` に残した。"
   } >>"$tmp/body"
   if [ "$had_local" = no ]; then
     rm -f "$wt/.claude/settings.local.json"
     rmdir "$wt/.claude" 2>/dev/null || true
   fi
+}
+
+# versions MAIN STABLE: when the version list has stale entries, a script finds their newest releases and moves the
+# pins in a working tree of its own (scripts/find-versions.js): the agent's sandbox reaches no upstream, and stays
+# so. The agent then adapts the rest of the repository. The change goes out as a draft pull request with the eval
+# results; no change, as an issue.
+versions() {
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/uskn-versions-loop.XXXXXX")
+  git -C "$root" show "$1:versions.txt" >"$tmp/versions.txt"
+  # Every night, so that a release has its days behind it by the time its entry is due.
+  finder seen "$tmp/versions.txt" "$state/loop/versions-seen" "$today" ||
+    say "some upstream of the version list did not answer; its tags are looked at again the next night"
+  stale "$tmp/versions.txt" >"$tmp/stale"
+  # What went out already waits for a person. What could not be looked for is tried again every night.
+  cat "$state/loop/versions-reported" >"$tmp/before" 2>/dev/null || true
+  : >"$tmp/reported"
+  : >"$tmp/due"
+  awk -v out="$tmp" 'FILENAME == ARGV[1] { before[$0] = 1; next } { print >(out "/" ($0 in before ? "reported" : "due")) }' \
+    "$tmp/before" "$tmp/stale"
+  if [ ! -s "$tmp/due" ]; then
+    rm -rf "$tmp"
+    return 0
+  fi
+  {
+    echo "\`versions.txt\` の次の項目は、確かめた日付が${STALE_DAYS}日より古い（名前、参照、確かめた日付）。"
+    echo
+    sed 's/^/- /' "$tmp/due"
+  } >"$tmp/body"
+  wt=$tmp/tree
+  git -C "$root" worktree add -q --detach "$wt" "$1"
+  finder move "$wt" "$tmp/due" "$state/loop/versions-seen" "$today" "$(days_before "$today" "$WAIT_DAYS")" >"$tmp/found" || {
+    say "the newest releases could not be looked for; nothing reported this run"
+    git -C "$root" worktree remove --force "$wt"
+    rm -rf "$tmp"
+    return 1
+  }
+  grep '^stuck' "$tmp/found" >"$tmp/stuck" || true
+  if ! grep -qv '^stuck' "$tmp/found" && cmp -s "$tmp/stuck" "$state/loop/versions-stuck"; then
+    # Nothing but what the last issue says already.
+    git -C "$root" worktree remove --force "$wt"
+    rm -rf "$tmp"
+    return 0
+  fi
+  awk -F '\t' '
+    $1 == "moved" { printf "- `%s`：%s から %s へ上げた（%s に出たか、ループが初めて見た版）\n", $2, $3, $4, $5 }
+    $1 == "same" { printf "- `%s`：%s が、待つ日数のたった最新の版である。確かめた日付だけを進めた\n", $2, $3 }
+    $1 == "stuck" { printf "- `%s`：調べられなかった。%s\n", $2, $3 }
+  ' "$tmp/found" >"$tmp/found.md"
+  {
+    echo
+    echo "エージェントの外で、出て${WAIT_DAYS}日たった最新の版を調べた。"
+    echo
+    cat "$tmp/found.md"
+  } >>"$tmp/body"
   git -C "$wt" add -A
+  if grep -q '^moved' "$tmp/found"; then
+    pins=$(git -C "$wt" write-tree)
+    versions_agent || return 1
+    # What the agent did to the pins, or to what CI runs, is dropped. Here and not in the function above, where a
+    # failure would go on: a shell ignores `set -e` in a command before `||`.
+    git -C "$wt" add -A
+    for p in $PINNED; do
+      if [ -n "$(git -C "$wt" ls-tree "$pins" -- "$p")$(git -C "$wt" ls-files -- "$p")" ]; then
+        git -C "$wt" restore --source="$pins" --staged --worktree -- "$p"
+      fi
+    done
+  fi
   if git -C "$wt" diff --cached --quiet; then
     {
       echo
-      echo "エージェントは変更を作らなかった。"
+      echo "変更は無い。"
     } >>"$tmp/body"
     issue "版の更新：確かめた日付が${STALE_DAYS}日より古い項目" "$tmp/body"
   else
@@ -442,7 +505,9 @@ Test-Exempt: config: 版の一覧の値だけを変える"
   fi
   git -C "$root" worktree remove --force "$wt"
   mkdir -p "$state/loop"
-  cp "$tmp/stale" "$state/loop/versions-reported"
+  cp "$tmp/stuck" "$state/loop/versions-stuck"
+  awk 'NR == FNR { split($0, f, "\t"); if (f[1] != "stuck") out[f[2]] = 1; next } $1 in out' "$tmp/found" "$tmp/due" >>"$tmp/reported"
+  cp "$tmp/reported" "$state/loop/versions-reported"
   rm -rf "$tmp"
 }
 
