@@ -51,6 +51,8 @@ catch_up() {
 
 # passed: wait until the checks of the commit that this script pushed are through, and succeed when all of them
 # passed. One that GitHub cancelled for want of a runner starts again (.github/workflows/rerun-unassigned.yml).
+# A job that a pull request does not run is listed as skipped (the macOS one of .github/workflows/verify.yml): it
+# is not waited for, and it is no check that passed. `unique` sorts, so `skipped` comes before `success`.
 passed() {
   looks=60
   while [ "$looks" -gt 0 ]; do
@@ -58,7 +60,7 @@ passed() {
     outcomes=$("$gh" api "repos/$(repo_slug)/commits/$commit/check-runs" \
       --jq '[.check_runs[] | .conclusion // "running"] | unique | join(" ")')
     case $outcomes in
-      success) return 0 ;;
+      success | "skipped success") return 0 ;;
       *failure* | *timed_out*) return 1 ;;
     esac
     sleep "${USKN_LOOP_PAUSE:-60}"

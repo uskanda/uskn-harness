@@ -32,6 +32,8 @@ result, not the order: each changed behavior has a test that fails on the base t
 A change with no such test states why in a `Test-Exempt: <kind>: <reason>` trailer. Editing a test after its red
 commit needs the owner's approval and a `Test-Amend: <reason>` trailer; ask before adding one.
 Tests keep their temporary files under `$TMPDIR`, so `make verify` passes inside the `dev` sandbox.
+CI runs a pull request on Linux alone; macOS runs after the merge to `main`. When you work on a Mac, run
+`make verify` there before you open the pull request, and write its result in the description.
 
 ## Planning
 
