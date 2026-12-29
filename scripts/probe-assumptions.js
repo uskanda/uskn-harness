@@ -1,4 +1,4 @@
-// Check the facts of docs/assumptions.md on the installed Claude Code (README「前提の一覧」).
+// Check the facts of docs/assumptions.md on the installed Claude Code (README「前提の一覧の確かめ直し」).
 //   node probe-assumptions.js run COMMIT OUT [CHECK...]
 //       start Claude Code as each check needs, on a clone of COMMIT in a temporary folder, and print one line per
 //       check, tab-separated:
@@ -520,6 +520,18 @@ const checks = {
     }
   },
 
+  "plugin-marks": async () => {
+    const marks = execFileSync("find", [userLayer("plugins"), "-path", "*/.in_use/*", "-type", "f"], { encoding: "utf8" }).split("\n").filter(Boolean);
+    known(marks.length, "プラグインのフォルダーに、印のファイルが無い");
+    for (const f of marks) {
+      const text = quiet(() => fs.readFileSync(f, "utf8"));
+      // A session that ended since the listing took its mark away.
+      if (!exists(f)) continue;
+      const mark = quiet(() => JSON.parse(text));
+      holds(/^\d+$/.test(path.basename(f)) && Object.keys(mark).every((k) => ["pid", "procStart"].includes(k)) && String(mark.pid) === path.basename(f), "印のファイルの形が変わった");
+    }
+  },
+
   "model-effort": async (d) => {
     const [name] = Object.keys(JSON.parse(git(ROOT, "show", `${commit}:${HOST}`)).modelSettings);
     const settings = write(path.join(d, "settings.json"), JSON.stringify({ modelSettings: { [name]: { effortLevel: "low" } } }));
@@ -534,29 +546,49 @@ const checks = {
   },
 };
 
-// The facts read from the documentation: a page, and the texts on it that say them. A text that is gone does not
+// The facts read from the documentation: pages, and the texts on each that say them. A text that is gone does not
 // say that the fact changed, so it is unclear: someone reads the page again.
 const pages = {
-  "docs-agents-md": ["memory",
+  "docs-agents-md": { memory: [
     "An `AGENTS.md`, and no `CLAUDE.md` or `CLAUDE.local.md` in your working directory or above it",
     "a `CLAUDE.md`, `.claude/CLAUDE.md`, or `CLAUDE.local.md` in your working directory or a directory above it",
-    "**Don't count, and keep loading alongside `AGENTS.md`**: your `~/.claude/CLAUDE.md`"],
-  "docs-remote": ["env-vars", "Set automatically to `true` when Claude Code is running as a [cloud session]"],
-  "docs-credentials": ["sandbox-reference",
-    "Credentials for npm, the GitHub CLI, Git over HTTPS, Docker, and Kubernetes stay readable"],
-  "docs-effort": ["settings-reference",
-    "In your user settings file, `~/.claude/settings.json`, Claude Code ignores this key for Opus 5.5, Sonnet 5.5, Haiku 5.5, Fable 5.2, and newer models."],
+    "**Don't count, and keep loading alongside `AGENTS.md`**: your `~/.claude/CLAUDE.md`"] },
+  "docs-remote": { "env-vars": ["Set automatically to `true` when Claude Code is running as a [cloud session]"] },
+  "docs-credentials": { "sandbox-reference": [
+    "Credentials for npm, the GitHub CLI, Git over HTTPS, Docker, and Kubernetes stay readable"] },
+  "docs-effort": { "settings-reference": [
+    "In your user settings file, `~/.claude/settings.json`, Claude Code ignores this key for Opus 5.5, Sonnet 5.5, Haiku 5.5, Fable 5.2, and newer models."] },
+  "docs-connectors": {
+    "agent-sdk/claude-code-features": ["Loaded when the session authenticates with your claude.ai login."],
+    "settings-reference": ["so Claude Code doesn't fetch them"],
+    permissions: ["`\"mcp__*\"` matches every MCP tool across all servers", "is removed from Claude's context"] },
+  "docs-sync": {
+    skills: ["Claude Code uses `~/.claude/skills/synced/` for", "When the session starts, Claude Code downloads your account's skills in the background."],
+    "plugins/loading": ["each time you start Claude Code, it syncs once in the background"],
+    "settings-reference": ["`false`: Claude Code stops downloading synced skills and can move the ones already downloaded to a [`.trash/` folder]"] },
+  "docs-auto-update": {
+    "plugins/loading": ["Claude Code waits a random delay of up to ten minutes. It then refreshes every marketplace with auto-update on",
+      "`DISABLE_UPDATES=1`, `DISABLE_AUTOUPDATER=1`, or `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`"],
+    "settings-reference": ["third-party marketplaces default to `false`"] },
+  "docs-plugin-runs": {
+    "plugins/security": ["Claude Code runs hooks, monitors, MCP servers, LSP servers, and the processes a [mod]", "adds each enabled plugin's `bin/` directory to the `PATH`"],
+    "plugins/loading": ["`npm-shrinkwrap.json` or `package-lock.json` | npm"],
+    skills: ["The inline form is only recognized when `!` appears at the start of a line or immediately after whitespace.",
+      "Tools Claude can temporarily use without asking permission once this skill is invoked.", "Tools whose calls Claude Code denies while this skill is active"],
+    "plugins/manifest-reference": ["Replaces the default `agents/` scan", "Replaces the default `output-styles/` scan"] },
 };
-for (const [name, [page, ...texts]] of Object.entries(pages)) {
+for (const [name, texts] of Object.entries(pages)) {
   checks[name] = async () => {
-    let text;
-    try {
-      text = execFileSync("curl", ["-fsSL", "--retry", "2", "--max-time", "120", `${DOCS}/${page}.md`],
-        { encoding: "utf8", maxBuffer: 1 << 26, stdio: ["ignore", "pipe", "ignore"] });
-    } catch {
-      throw new Unclear("公式文書のページを取れなかった");
+    for (const [page, wanted] of Object.entries(texts)) {
+      let text;
+      try {
+        text = execFileSync("curl", ["-fsSL", "--retry", "2", "--max-time", "120", `${DOCS}/${page}.md`],
+          { encoding: "utf8", maxBuffer: 1 << 26, stdio: ["ignore", "pipe", "ignore"] });
+      } catch {
+        throw new Unclear("公式文書のページを取れなかった");
+      }
+      known(wanted.every((t) => text.includes(t)), `公式文書の \`${page}\` のページに、根拠にした文が無くなった`);
     }
-    known(texts.every((t) => text.includes(t)), `公式文書の \`${page}\` のページに、根拠にした文が無くなった`);
   };
 }
 

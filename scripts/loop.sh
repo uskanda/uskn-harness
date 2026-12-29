@@ -525,8 +525,8 @@ prober() {
 }
 
 # recheck VERSION COMMIT: check the facts of COMMIT's assumptions table that were checked on an older Claude Code
-# than VERSION. The rows that still hold move to VERSION in a draft pull request, which replaces the last one; when
-# none does, the report is an issue. Once for each version; a night on which the API refused a start does not count.
+# than VERSION. The rows that still hold move to VERSION in a draft pull request; when none does, the report is an
+# issue. Once for each version; a night on which the API refused a start does not count.
 recheck() {
   if [ "$(cat "$state/loop/assumptions-checked" 2>/dev/null || true)" = "$1" ]; then return 0; fi
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/uskn-recheck.XXXXXX")
@@ -571,14 +571,8 @@ recheck() {
 前提の確かめ直しのループが作った変更である。確認の結果はPRの本文にある。"
     branch=loop/assumptions-$1
     push "$(git -C "$wt" rev-parse HEAD)" "refs/heads/$branch"
-    "$gh" pr list --repo "$(repo_slug)" --state open --limit 100 --json number,headRefName \
-      --jq '.[] | "\(.number) \(.headRefName)"' >"$tmp/open"
     "$gh" pr create --draft --repo "$(repo_slug)" --base main --head "$branch" \
       --title "前提の確かめ直し：Claude Code $1" --body-file "$tmp/body" >&2
-    awk -v new="$branch" 'index($2, "loop/assumptions-") == 1 && $2 != new { print $1 }' "$tmp/open" >"$tmp/replaced"
-    while read -r number; do
-      "$gh" pr close "$number" --repo "$(repo_slug)" --comment "Claude Code $1 での確かめ直しのPRに置き換えた。" >&2 </dev/null
-    done <"$tmp/replaced"
   fi
   echo "$1" >"$state/loop/assumptions-checked"
   git -C "$root" worktree remove --force "$wt"
