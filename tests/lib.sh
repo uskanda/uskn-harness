@@ -8,6 +8,14 @@ export ROOT
 # exist. A case about private settings names its own.
 USKN_HARNESS_PRIVATE=${TMPDIR:-/tmp}/uskn-test-no-private-settings.json
 export USKN_HARNESS_PRIVATE
+# Nor do its host settings: `hostname` answers a name that no folder of hosts/ carries, so a machine that is a host
+# of this repository runs every case as any other machine does. A case about host settings puts its own `hostname`
+# first on PATH.
+_stand_ins=$(mktemp -d "${TMPDIR:-/tmp}/uskn-test-bin.XXXXXX")
+printf '#!/bin/sh\necho uskn-test-machine\n' >"$_stand_ins/hostname"
+chmod +x "$_stand_ins/hostname"
+PATH=$_stand_ins:$PATH
+export PATH
 _failures=0
 _log=$(mktemp "${TMPDIR:-/tmp}/uskn-test-log.XXXXXX")
 
@@ -29,6 +37,7 @@ it() {
 
 finish() {
   rm -f "$_log"
+  rm -rf "$_stand_ins"
   [ "$_failures" -eq 0 ]
 }
 
