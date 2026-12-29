@@ -529,12 +529,31 @@ prober() {
 # issue. Once for each version; a night on which the API refused a start, or GitHub did, does not count.
 recheck() {
   if [ "$(cat "$state/loop/assumptions-checked" 2>/dev/null || true)" = "$1" ]; then return 0; fi
+  # A night pushed the branch and could not open the pull request: that is tried once more, with that night's report.
+  if [ -f "$state/loop/assumptions-branch" ]; then
+    recheck_pr || say "no pull request for the branch $(cat "$state/loop/assumptions-branch"); a person can open it"
+    recheck_done
+    if [ "$(cat "$state/loop/assumptions-checked")" = "$1" ]; then return 0; fi
+  fi
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/uskn-recheck.XXXXXX")
   _done=0
   recheck_in "$tmp" "$1" "$2" || _done=$?
   if [ -d "$tmp/tree" ]; then git -C "$root" worktree remove --force "$tmp/tree"; fi
   rm -rf "$tmp"
   return "$_done"
+}
+
+# recheck_pr: open the draft pull request of the branch that assumptions-branch names (`<branch> <version>`).
+recheck_pr() {
+  read -r branch _version <"$state/loop/assumptions-branch"
+  "$gh" pr create --draft --repo "$(repo_slug)" --base main --head "$branch" \
+    --title "前提の確かめ直し：Claude Code $_version" --body-file "$state/loop/assumptions-body" >&2
+}
+
+# recheck_done: that branch's version is dealt with.
+recheck_done() {
+  awk '{ print $2 }' "$state/loop/assumptions-branch" >"$state/loop/assumptions-checked"
+  rm -f "$state/loop/assumptions-branch" "$state/loop/assumptions-body"
 }
 
 # recheck_in FOLDER VERSION COMMIT: the work of recheck. Each step that can fail returns: a shell ignores `set -e`
@@ -546,7 +565,7 @@ recheck_in() {
   mkdir -p "$state/loop"
   rm -rf "$state/loop/assumptions"
   # shellcheck disable=SC2046
-  prober run "$3" "$state/loop/assumptions" $(cat "$1/wanted") >"$1/results" || {
+  USKN_PROBE_VERSION=$2 prober run "$3" "$state/loop/assumptions" $(cat "$1/wanted") >"$1/results" || {
     say "the checks of the assumptions did not run to the end; nothing reported this run"
     return 1
   }
@@ -577,12 +596,14 @@ recheck_in() {
 
 前提の確かめ直しのループが作った変更である。確認の結果はPRの本文にある。" || return 1
     branch=loop/assumptions-$2
-    # The branch is there already when a night pushed it and could not open the pull request.
-    if [ -z "$(git -C "$root" ls-remote origin "refs/heads/$branch")" ]; then
-      push "$(git -C "$1/tree" rev-parse HEAD)" "refs/heads/$branch" || return 1
-    fi
-    "$gh" pr create --draft --repo "$(repo_slug)" --base main --head "$branch" \
-      --title "前提の確かめ直し：Claude Code $2" --body-file "$1/body" >&2 || return 1
+    # A branch of that name is left from a night that was cut off.
+    if [ -n "$(git -C "$root" ls-remote origin "refs/heads/$branch")" ]; then branch=$branch-$today; fi
+    push "$(git -C "$1/tree" rev-parse HEAD)" "refs/heads/$branch" || return 1
+    cp "$1/body" "$state/loop/assumptions-body"
+    echo "$branch $2" >"$state/loop/assumptions-branch"
+    recheck_pr || return 1
+    recheck_done
+    return 0
   fi
   echo "$2" >"$state/loop/assumptions-checked"
 }
