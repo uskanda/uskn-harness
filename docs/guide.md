@@ -191,7 +191,7 @@ test_name = ^[[:space:]]*def (test_[A-Za-z0-9_]*(.*INV-[0-9]+)?).*$
 
 CIは、PRではLinuxだけで `make verify` を実行する。macOSでは、`main` へのpushの後に実行する（README「CI」）。Macで作業したときは、PRを出す前に、そのMacで `make verify` を実行し、結果をPRに書く。
 
-`main` へのpushの後の macOS のジョブは、GitHub の macOS のランナーが足りないと、手順を1つも実行しないまま約15分で取り消される。`rerun-unassigned` のワークフローが、ランナーが付かずに取り消されたジョブだけを、3回まで自動で再実行する。ほかの理由で落ちたジョブがあるときは、再実行しない。
+`main` へのpushの後の macOS のジョブは、GitHub の macOS のランナーが足りないと、手順を1つも実行しないまま約15分で取り消される。`after-verify` のワークフローが、ランナーが付かずに取り消されたジョブだけを、3回まで自動で再実行する。ほかの理由で落ちたジョブがあるときは、再実行しない。再実行しない実行が `main` へのpushの後のものであるときは、issueを1件出す（README「CI」）。issueの題は「mainのCIが通らなかった：」で始まる。
 
 pre-pushのhookは、push の前に `make verify-fast`（あれば）と `make verify` を実行する。エージェントは `--no-verify` を使えない。
 
