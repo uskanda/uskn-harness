@@ -165,6 +165,9 @@ fi
 # What the change had touched is counted from where the red commit left the integration branch. The base is later
 # than that once the integration branch is merged into the change, and a test that only that branch changed since
 # stays as the merge left it.
+# Nor is a test restored that the base holds as the red commit left it. That is so once the branch's work was
+# squashed into the integration branch and the branch goes on: the old red commit is still the change's, and what
+# the branch has done to the test since is the change, not a loosening.
 clone() {
   git clone -q --shared --no-checkout "$root" "$1"
   git -C "$1" -c advice.detachedHead=false checkout -q --detach "$2"
@@ -173,8 +176,10 @@ clone "$work/after" "$head"
 if [ -n "$red" ]; then
   fork=$(git -C "$root" merge-base "$base" "$red" || true)
   g diff --name-only --no-renames "${fork:-$base}" "$red" >"$work/paths"
+  g diff --name-only --no-renames "$base" "$red" >"$work/base-paths"
   while IFS= read -r path; do
     [ "$(classify "$path")" = test ] || continue
+    grep -qxF -- "$path" "$work/base-paths" || continue
     grep -qxF -- "$path" "$work/amended" && continue
     git -C "$root" cat-file -e "$red:$path" 2>/dev/null || continue
     git -C "$work/after" checkout -q "$red" -- "$path"

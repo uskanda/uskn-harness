@@ -205,6 +205,28 @@ merged_base_amend_is_not_noted() {
   fi
 }
 
+# The work of the branch went into `main` as one commit, as a squash merge does, and the branch took `main` in and
+# goes on. Its old commits are still the change's, the old red commit among them, and `main` holds the test as that
+# commit left it.
+squashed_branch_goes_on() {
+  d=$(scratch)/r
+  conf_repo "$d"
+  expect "$d" 2
+  commit "$d" "テストを書く（赤）"
+  calc "$d" 2
+  commit "$d" "実装する"
+  git -C "$d" checkout -q main
+  git -C "$d" merge -q --squash feature
+  commit "$d" "変更を1つにまとめて入れる"
+  merge_main "$d"
+  expect "$d" 3
+  commit "$d" "続きのテストを書く"
+  calc "$d" 3
+  commit "$d" "続きを実装する"
+  run_check "$d"
+  no_findings "$d"
+}
+
 # Print a checksum of every tracked file, and the status of the working tree.
 tracked_state() {
   (cd "$1" && git ls-files | while read -r f; do cksum "$f"; done && git status --porcelain)
@@ -536,6 +558,7 @@ it "enforce では、指摘が1件でもあれば検証は失敗する" enforce_
 it "enforce でも、注記だけの検証は成功する" enforce_passes_with_notes_only
 it "統合先のブランチを取り込んだ変更で、確認は、統合先だけが変えたテストを指摘に出さない" merged_base_tests_are_left_alone
 it "統合先のブランチを取り込んだ変更で、確認は、統合先のコミットの Test-Amend: を注記に出さない" merged_base_amend_is_not_noted
+it "まとめて統合先に入れたブランチで作業を続けたとき、確認は、統合先の持つテストを古い赤のコミットの版に戻さない" squashed_branch_goes_on
 it "確認とテストの復元は、gitが追跡しているファイルを書き換えない" leaves_tracked_files
 it "コミットしていない変更は、確認の対象にならない" ignores_uncommitted
 it "gitを使うテストが、前の木と後の木のどちらでも実行できる" git_tests_run_in_both_trees
