@@ -1,5 +1,7 @@
 name: verify
 
+# A pull request runs on Linux alone. GitHub's macOS runners often run short, and a pull request that waited for
+# one could not be merged. macOS runs after the merge, on the push to main (README「CI」).
 on:
   push:
     branches: [v2, main]
@@ -8,13 +10,24 @@ on:
 permissions:
   contents: read
 
+# Each job is named `verify (<runner>)`: the protection of main requires the checks by these names.
 jobs:
   verify:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, macos-15]
-    runs-on: ${{ matrix.os }}
+    name: verify (ubuntu-24.04)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: make setup
+      - run: make verify
+
+  # Skipped on a pull request. GitHub counts a skipped job as passed, so the check that main requires is met.
+  verify-macos:
+    name: verify (macos-15)
+    if: github.event_name != 'pull_request'
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
