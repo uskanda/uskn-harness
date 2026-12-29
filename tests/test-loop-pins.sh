@@ -175,6 +175,24 @@ merges_checked_commit() {
   test ! -s "$w/log/gh"
 }
 
+# A job that a pull request does not run (the macOS one of this repository) is listed as skipped, beside the ones
+# that ran.
+skipped_check_does_not_hold() {
+  w=$(proposed)
+  commit=$(git -C "$w/origin.git" rev-parse refs/heads/loop/pins-2026-12-15)
+  before=$(git -C "$w/origin.git" rev-parse main)
+  # Skipped ones alone are no check that passed, and a failure beside one still counts.
+  for outcomes in skipped 'failure skipped success' 'running skipped success'; do
+    echo "$outcomes" >"$w/checks"
+    night "$w" 2026-12-16
+    test "$(git -C "$w/origin.git" rev-parse main)" = "$before"
+  done
+  echo 'skipped success' >"$w/checks"
+  night "$w" 2026-12-17
+  grep '^pr merge ' "$w/log/gh" | grep -q -- "$URL .*--match-head-commit $commit"
+  test "$(git -C "$w/origin.git" rev-parse main)" = "$commit"
+}
+
 # GitHub merges only a branch that holds the newest main, so the loop takes it in, and waits for the checks again.
 takes_main_in() {
   w=$(proposed)
@@ -365,6 +383,7 @@ detail_not_told_again() {
 it "夜のループは、外部のスキルとプラグインの上流の新しいコミットを見つけた日を記録し、読めない上流は飛ばす" records_new_commits
 it "INV-12：夜のループが外部の固定を動かすPRは、固定の2つのファイルだけを変え、1つずつ、週に1回まで出る" proposes_pins_alone
 it "INV-12：夜のループは、外部の固定を動かすPRを、検査がすべて通った後に、自分がpushしたコミットのままでだけマージする" merges_checked_commit
+it "夜のループは、外部の固定を動かすPRで、PRでは動かさずに飛ばされた検査を待たず、落ちた検査にも数えない" skipped_check_does_not_hold
 it "夜のループは、外部の固定を動かすPRに、マージの前に最新のmainを取り込み、検査をもう一度待つ" takes_main_in
 it "INV-12：夜のループは、mainとぶつかるPRと、人がコミットを足したPRをマージせず、上流の記録を続ける" others_change_not_merged
 it "外部の固定を動かすPRを人が閉じると、夜のループはマージせず、次の週に作り直す" closed_is_not_merged
