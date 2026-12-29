@@ -30,19 +30,59 @@ ci_calls_verify() {
   grep -Eq '^[[:space:]]*(- )?run:[[:space:]]*make verify[[:space:]]*$' "$WORKFLOW"
 }
 
+# job NAME: print the lines of the job NAME of the CI workflow.
+job() {
+  awk -v head="  $1:" '
+    /^  [A-Za-z0-9_-]+:[[:space:]]*$/ { inside = ($0 == head); next }
+    /^[^[:space:]#]/ { inside = 0 }
+    inside
+  ' "$WORKFLOW"
+}
+
+# on_runner JOB PREFIX: the job runs on a runner whose name starts with PREFIX.
+on_runner() {
+  job "$1" | grep -Eq "^    runs-on:[[:space:]]*$2[a-z0-9.-]*[[:space:]]*\$"
+}
+
+# One job for each system: a job waits for a runner of its system, and macOS ones often run short.
 ci_on_linux_and_macos() {
-  grep -Eq 'runs-on:[[:space:]]*\$\{\{[[:space:]]*matrix\.os[[:space:]]*\}\}' "$WORKFLOW"
-  os_line=$(grep -E '^[[:space:]]*os:[[:space:]]*\[' "$WORKFLOW")
-  printf '%s\n' "$os_line" | grep -q 'ubuntu-'
-  printf '%s\n' "$os_line" | grep -q 'macos-'
+  on_runner verify ubuntu-
+  on_runner verify-macos macos-
+  for j in verify verify-macos; do
+    job "$j" | grep -Eq '^[[:space:]]*- run:[[:space:]]*make verify[[:space:]]*$'
+  done
 }
 
 ci_setup_before_verify() {
-  setup=$(grep -nE '^[[:space:]]*(- )?run:[[:space:]]*make setup[[:space:]]*$' "$WORKFLOW" | cut -d: -f1)
-  verify=$(grep -nE '^[[:space:]]*(- )?run:[[:space:]]*make verify[[:space:]]*$' "$WORKFLOW" | cut -d: -f1)
-  test -n "$setup"
-  test -n "$verify"
-  test "$setup" -lt "$verify"
+  for j in verify verify-macos; do
+    setup=$(job "$j" | grep -nE '^[[:space:]]*- run:[[:space:]]*make setup[[:space:]]*$' | cut -d: -f1)
+    verify=$(job "$j" | grep -nE '^[[:space:]]*- run:[[:space:]]*make verify[[:space:]]*$' | cut -d: -f1)
+    test -n "$setup"
+    test -n "$verify"
+    test "$setup" -lt "$verify"
+  done
+}
+
+# named_for_runner JOB: the job's check is named `verify (<runner>)`, the name that the protection of main requires.
+named_for_runner() {
+  runner=$(job "$1" | sed -n 's/^    runs-on:[[:space:]]*//p')
+  test -n "$runner"
+  job "$1" | grep -Fxq "    name: verify ($runner)"
+}
+
+# A pull request waits for Linux alone. The macOS job is skipped there, which GitHub counts as passed, so it keeps
+# the name that the protection of main requires. Every other event that starts the workflow runs both.
+pr_runs_linux_alone() {
+  grep -Eq '^  pull_request:[[:space:]]*$' "$WORKFLOW"
+  awk '/^  push:/ { inside = 1; next } /^  [a-z_]+:/ { inside = 0 } inside' "$WORKFLOW" |
+    grep -Eq '^    branches:.*[[ ,]main[],]'
+  if job verify | grep -q '^    if:'; then
+    echo "the Linux job has a condition"
+    return 1
+  fi
+  job verify-macos | grep -Fxq "    if: github.event_name != 'pull_request'"
+  named_for_runner verify
+  named_for_runner verify-macos
 }
 
 # The usual test run gives each file a temporary folder and removes it, with whatever the file left there.
@@ -106,6 +146,7 @@ it "INV-03：make verify が、すべての検査のターゲットを実行す�
 it "INV-03：CIの設定が make verify を呼ぶ" ci_calls_verify
 it "INV-05：CIが、LinuxとmacOSの両方で検証規約を実行する" ci_on_linux_and_macos
 it "INV-05：CIが、make setup で道具を入れる" ci_setup_before_verify
+it "CIは、PRではLinuxだけで検証規約を実行し、macOSではmainへのpushの後に実行する" pr_runs_linux_alone
 it "テストの実行は、テストが作った一時ファイルを残さない" run_leaves_no_temp_files
 it "テストがすべて通ったとき、テストの実行は件数の1行だけを出す" quiet_when_passing
 it "テストが失敗したとき、テストの実行は失敗したテストの名前とログを全文で出し、通ったテストは出さない" failures_in_full
