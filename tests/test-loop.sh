@@ -221,7 +221,10 @@ merges_pins_alone() {
   fails grep -nE '(^|[;&|(] *)gh +[a-z]' "$@" "$pins"
   grep -hE '"\$gh" ' "$@" >"$TMPDIR/gh-calls"
   test -s "$TMPDIR/gh-calls"
-  fails grep -vE '"\$gh" (pr create --draft|issue create) ' "$TMPDIR/gh-calls"
+  # And to close the loop's own pull request for the assumptions that a newer one replaces (tests/test-assumptions.sh).
+  test "$(grep -c '"\$gh" pr close "\$number" ' "$TMPDIR/gh-calls")" = 1
+  grep -v '"\$gh" pr close "\$number" ' "$TMPDIR/gh-calls" >"$TMPDIR/gh-rest"
+  fails grep -vE '"\$gh" (pr create --draft|pr list|issue create) ' "$TMPDIR/gh-rest"
   grep -hE '"\$gh" ' "$pins" >"$TMPDIR/gh-calls"
   test "$(grep -c '"\$gh" pr merge "\$url" .*--match-head-commit "\$commit"' "$TMPDIR/gh-calls")" = 1
   test "$(grep -c 'pr merge' "$TMPDIR/gh-calls")" = 1
