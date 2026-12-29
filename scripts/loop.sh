@@ -526,57 +526,65 @@ prober() {
 
 # recheck VERSION COMMIT: check the facts of COMMIT's assumptions table that were checked on an older Claude Code
 # than VERSION. The rows that still hold move to VERSION in a draft pull request; when none does, the report is an
-# issue. Once for each version; a night on which the API refused a start does not count.
+# issue. Once for each version; a night on which the API refused a start, or GitHub did, does not count.
 recheck() {
   if [ "$(cat "$state/loop/assumptions-checked" 2>/dev/null || true)" = "$1" ]; then return 0; fi
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/uskn-recheck.XXXXXX")
-  git -C "$root" show "$2:docs/assumptions.md" >"$tmp/table"
-  prober wanted "$tmp/table" "$1" >"$tmp/wanted"
-  if [ ! -s "$tmp/wanted" ]; then
-    rm -rf "$tmp"
-    return 0
-  fi
+  _done=0
+  recheck_in "$tmp" "$1" "$2" || _done=$?
+  if [ -d "$tmp/tree" ]; then git -C "$root" worktree remove --force "$tmp/tree"; fi
+  rm -rf "$tmp"
+  return "$_done"
+}
+
+# recheck_in FOLDER VERSION COMMIT: the work of recheck. Each step that can fail returns: a shell ignores `set -e`
+# in a command before `||`.
+recheck_in() {
+  git -C "$root" show "$3:docs/assumptions.md" >"$1/table" || return 1
+  prober wanted "$1/table" "$2" >"$1/wanted" || return 1
+  if [ ! -s "$1/wanted" ]; then return 0; fi
   mkdir -p "$state/loop"
   rm -rf "$state/loop/assumptions"
   # shellcheck disable=SC2046
-  if ! prober run "$2" "$state/loop/assumptions" $(cat "$tmp/wanted") >"$tmp/results"; then
+  prober run "$3" "$state/loop/assumptions" $(cat "$1/wanted") >"$1/results" || {
     say "the checks of the assumptions did not run to the end; nothing reported this run"
-    rm -rf "$tmp"
     return 1
-  fi
-  wt=$tmp/tree
-  git -C "$root" worktree add -q --detach "$wt" "$2"
+  }
+  git -C "$root" worktree add -q --detach "$1/tree" "$3" || return 1
+  prober record "$1/tree/docs/assumptions.md" "$1/results" "$2" "$today" >"$1/report" || return 1
   {
-    echo "Claude Code $1 で、確かめた版がそれより古い前提を確かめた（\`scripts/probe-assumptions.js\`）。起動の記録は、ループの端末の \`.harness/loop/assumptions/\` にある。"
+    echo "Claude Code $2 で、確かめた版がそれより古い前提を確かめた（\`scripts/probe-assumptions.js\`）。起動の記録は、ループの端末の \`.harness/loop/assumptions/\` にある。"
     echo
-    prober record "$wt/docs/assumptions.md" "$tmp/results" "$1" "$today"
-  } >"$tmp/body"
-  if git -C "$wt" diff --quiet; then
-    issue "前提の確かめ直し：Claude Code $1" "$tmp/body"
+    cat "$1/report"
+  } >"$1/body"
+  if git -C "$1/tree" diff --quiet; then
+    issue "前提の確かめ直し：Claude Code $2" "$1/body" || return 1
   else
     if [ -n "${USKN_EVAL_KEY:-}" ]; then
+      sh "$here/eval.sh" score "$3" 1 >"$1/score" || return 1
       {
         echo
         echo "## 評価の結果"
         echo
-        echo "変更は文書だけなので、元のコミット \`$2\` の、この版での結果を示す。"
+        echo "変更は文書だけなので、元のコミット \`$3\` の、この版での結果を示す。"
         echo
         echo "| 課題 | 結果 |"
         echo "|---|---|"
-        sh "$here/eval.sh" score "$2" 1 | awk '{ printf "| %s | %s/3 |\n", $1, $2 }'
-      } >>"$tmp/body"
+        awk '{ printf "| %s | %s/3 |\n", $1, $2 }' "$1/score"
+      } >>"$1/body"
     fi
-    git -C "$wt" commit -q --no-verify -am "前提の一覧を Claude Code $1 で確かめ直す
+    git -C "$1/tree" commit -q --no-verify -am "前提の一覧を Claude Code $2 で確かめ直す
 
-前提の確かめ直しのループが作った変更である。確認の結果はPRの本文にある。"
-    branch=loop/assumptions-$1
-    push "$(git -C "$wt" rev-parse HEAD)" "refs/heads/$branch"
+前提の確かめ直しのループが作った変更である。確認の結果はPRの本文にある。" || return 1
+    branch=loop/assumptions-$2
+    # The branch is there already when a night pushed it and could not open the pull request.
+    if [ -z "$(git -C "$root" ls-remote origin "refs/heads/$branch")" ]; then
+      push "$(git -C "$1/tree" rev-parse HEAD)" "refs/heads/$branch" || return 1
+    fi
     "$gh" pr create --draft --repo "$(repo_slug)" --base main --head "$branch" \
-      --title "前提の確かめ直し：Claude Code $1" --body-file "$tmp/body" >&2
+      --title "前提の確かめ直し：Claude Code $2" --body-file "$1/body" >&2 || return 1
   fi
-  echo "$1" >"$state/loop/assumptions-checked"
-  git -C "$root" worktree remove --force "$wt"
-  rm -rf "$tmp"
+  echo "$2" >"$state/loop/assumptions-checked"
 }
 
 # started PID: print when the process started, or nothing when it is gone or `ps` cannot be run.
