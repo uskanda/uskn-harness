@@ -50,7 +50,7 @@ catch_up() {
 }
 
 # passed: wait until the checks of the commit that this script pushed are through, and succeed when all of them
-# passed. One that GitHub cancelled for want of a runner starts again (.github/workflows/rerun-unassigned.yml).
+# passed. One that GitHub cancelled for want of a runner starts again (.github/workflows/after-verify.yml).
 # A job that a pull request does not run is listed as skipped (the macOS one of .github/workflows/verify.yml): it
 # is not waited for, and it is no check that passed. `unique` sorts, so `skipped` comes before `success`.
 passed() {
