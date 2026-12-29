@@ -390,6 +390,26 @@ unknown_host_fails() {
   test -z "$(find "$W/home" -mindepth 1 | head -n 1)"
 }
 
+# A machine that has settings of its own in hosts/ of this repository runs the tests as any other machine does: a
+# test file started there, whose case names no host, gets the common settings alone (tests/lib.sh).
+machine_host_stays_out() {
+  setup_env
+  mkdir -p "$W/bin" "$W/tests"
+  name=$(basename "$(find "$ROOT/hosts" -mindepth 1 -maxdepth 1 -type d | LC_ALL=C sort | head -n 1)")
+  test -n "$name"
+  as_host "$name"
+  cat >"$W/tests/test-on-host.sh" <<EOF
+. "$ROOT/tests/lib.sh"
+plain_install() {
+  HOME="$W/home" USKN_HARNESS_VERSIONS="$W/versions.txt" sh "$H" install --yes >/dev/null
+}
+it "install" plain_install
+finish
+EOF
+  PATH="$W/bin:$PATH" sh "$W/tests/test-on-host.sh" >"$W/out"
+  cmp "$(C settings.json)" "$ROOT/tiers/dev/settings.json"
+}
+
 # bad_host NAME JSON: a host NAME whose settings are JSON.
 bad_host() {
   mkdir -p "$W/hosts/$1"
@@ -625,6 +645,7 @@ it "install は、--host で選んだ端末を、ホスト名と同じ名前の�
 it "install --no-host は、ホスト名と同じ名前の端末の設定があっても、共通の設定だけを置く" no_host_flag
 it "install は、--host が無いとき、ホスト名と同じ名前の端末の設定があれば重ね、無ければ共通の設定だけを置く" host_from_hostname
 it "install --host は、端末の設定が無い名前のとき、何も書かずに失敗する" unknown_host_fails
+it "テストは、このリポジトリに設定を持つ端末で実行しても、その端末の設定を重ねない" machine_host_stays_out
 it "install は、端末の設定が共通の設定の値を変えるとき、端末の設定の値を置く" host_may_override
 it "INV-08：端末の設定だけは、作業フォルダーの外への書き込みの許可を持て、install はそれを置く" host_may_grant_writes
 it "INV-09：端末の設定を重ねても、共通の設定の deny の規則はすべて残る" host_keeps_denies
