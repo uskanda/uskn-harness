@@ -141,10 +141,12 @@ for c in $(git -C "$root" rev-list --reverse --no-merges "$range"); do
   [ "$any" = yes ] && [ "$only_tests" = yes ] && red=$c
 done
 
-# Tests edited after the red commit by a commit carrying Test-Amend: keep their edited version.
+# Tests edited after the red commit by a commit carrying Test-Amend: keep their edited version. The commits are the
+# change's own: once the integration branch is merged into the change, that branch's commits come after the red
+# commit too, and they are left out.
 : >"$work/amended"
 if [ -n "$red" ]; then
-  for c in $(git -C "$root" rev-list --no-merges "$red..$head"); do
+  for c in $(git -C "$root" rev-list --no-merges "$red..$head" "^$base"); do
     if [ -n "$(trailers "$c^!" Test-Amend)" ]; then
       paths_of "$c" >"$work/paths"
       while IFS= read -r path; do
@@ -160,13 +162,17 @@ fi
 
 # Build the trees in temporary clones. After: HEAD, with every test the change had touched by the red commit
 # restored to its version there: a test loosened or removed later is run as the red commit left it.
+# What the change had touched is counted from where the red commit left the integration branch. The base is later
+# than that once the integration branch is merged into the change, and a test that only that branch changed since
+# stays as the merge left it.
 clone() {
   git clone -q --shared --no-checkout "$root" "$1"
   git -C "$1" -c advice.detachedHead=false checkout -q --detach "$2"
 }
 clone "$work/after" "$head"
 if [ -n "$red" ]; then
-  g diff --name-only --no-renames "$base" "$red" >"$work/paths"
+  fork=$(git -C "$root" merge-base "$base" "$red" || true)
+  g diff --name-only --no-renames "${fork:-$base}" "$red" >"$work/paths"
   while IFS= read -r path; do
     [ "$(classify "$path")" = test ] || continue
     grep -qxF -- "$path" "$work/amended" && continue
