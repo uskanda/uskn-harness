@@ -154,6 +154,57 @@ enforce_passes_with_notes_only() {
   test "$(cat "$d.status")" = 0
 }
 
+# merged_repo DIR: a change with a red commit and its code, made before the integration branch moved on. The caller
+# then commits on `main` and calls merge_main.
+merged_repo() {
+  conf_repo "$1"
+  printf '%s\n' 'test "$(sh src/new.sh)" = new' >"$1/tests/test-new.sh"
+  commit "$1" "新しいファイルのテストを書く（赤）"
+  echo 'echo new' >"$1/src/new.sh"
+  commit "$1" "新しいファイルを足す"
+  git -C "$1" checkout -q main
+}
+
+# merge_main DIR: merge `main` into the change, as GitHub's "Update branch" does.
+merge_main() {
+  git -C "$1" checkout -q feature
+  git -C "$1" merge -q --no-edit main
+}
+
+merged_base_tests_are_left_alone() {
+  # The integration branch changed a test with its code: the test as the change's red commit had it fails now.
+  d=$(scratch)/r
+  merged_repo "$d"
+  calc "$d" 2
+  expect "$d" 2
+  commit "$d" "統合先で、コードとテストを変える"
+  merge_main "$d"
+  run_check "$d"
+  no_findings "$d"
+  # The integration branch changed a test alone: the test as the red commit had it passes on both trees.
+  e=$(scratch)/r
+  merged_repo "$e"
+  printf '%s\n' '# 計算の結果を確かめる' 'test "$(sh src/calc.sh)" = 1' >"$e/tests/test-calc.sh"
+  commit "$e" "統合先で、テストだけを変える"
+  merge_main "$e"
+  run_check "$e"
+  no_findings "$e"
+}
+
+merged_base_amend_is_not_noted() {
+  d=$(scratch)/r
+  merged_repo "$d"
+  printf '%s\n' 'test -f README.md' >"$d/tests/test-readme.sh"
+  commit "$d" "統合先で、テストを直す" "Test-Amend: 統合先での直し"
+  merge_main "$d"
+  run_check "$d"
+  no_findings "$d"
+  if grep -q '^note test-amend' "$d.out"; then
+    echo "a Test-Amend of the integration branch was taken for the change's"
+    return 1
+  fi
+}
+
 # Print a checksum of every tracked file, and the status of the working tree.
 tracked_state() {
   (cd "$1" && git ls-files | while read -r f; do cksum "$f"; done && git status --porcelain)
@@ -483,6 +534,8 @@ it "動作の設定が無いとき、確認は report で動く" default_mode_is
 it "report では、指摘があっても検証は成功する" report_passes_with_findings
 it "enforce では、指摘が1件でもあれば検証は失敗する" enforce_fails_on_finding
 it "enforce でも、注記だけの検証は成功する" enforce_passes_with_notes_only
+it "統合先のブランチを取り込んだ変更で、確認は、統合先だけが変えたテストを指摘に出さない" merged_base_tests_are_left_alone
+it "統合先のブランチを取り込んだ変更で、確認は、統合先のコミットの Test-Amend: を注記に出さない" merged_base_amend_is_not_noted
 it "確認とテストの復元は、gitが追跡しているファイルを書き換えない" leaves_tracked_files
 it "コミットしていない変更は、確認の対象にならない" ignores_uncommitted
 it "gitを使うテストが、前の木と後の木のどちらでも実行できる" git_tests_run_in_both_trees
