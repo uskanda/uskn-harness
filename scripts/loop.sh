@@ -4,7 +4,8 @@
 # person's credentials; the agents it starts have none (scripts/loop-agent.sh).
 # INV-12: nothing here applies a change. A change goes out as a draft pull request with its eval results, a report
 # without a change as an issue, and the one reference moved is `stable`, to a commit that passed the evals. The one
-# change merged without a person is the pins of the external skills and plugins (scripts/loop-pins.sh).
+# change merged without a person is the pins of the external skills and plugins (scripts/loop-pins.sh). The one kind
+# of pull request closed without a person is the loop's own for the assumptions, when a newer one replaces it.
 # Usage: loop.sh run                     one daily run of every loop
 #        loop.sh push COMMIT REF         push COMMIT to REF; only refs/heads/loop/* and refs/heads/stable
 #        loop.sh advance COMMIT          move stable to COMMIT; only with the record of a pass
@@ -543,11 +544,22 @@ recheck() {
   return "$_done"
 }
 
-# recheck_pr: open the draft pull request of the branch that assumptions-branch names (`<branch> <version>`).
+# recheck_pr: open the draft pull request of the branch that assumptions-branch names (`<branch> <version>`), and close
+# the loop's open ones for other versions, which it replaces.
 recheck_pr() {
   read -r branch _version <"$state/loop/assumptions-branch"
   "$gh" pr create --draft --repo "$(repo_slug)" --base main --head "$branch" \
-    --title "前提の確かめ直し：Claude Code $_version" --body-file "$state/loop/assumptions-body" >&2
+    --title "前提の確かめ直し：Claude Code $_version" --body-file "$state/loop/assumptions-body" >&2 || return 1
+  # A fork can name a branch the same way: only this repository's own are the loop's.
+  "$gh" pr list --repo "$(repo_slug)" --state open --limit 100 --json number,headRefName,isCrossRepository \
+    --jq '.[] | select(.isCrossRepository | not) | "\(.number) \(.headRefName)"' >"$state/loop/assumptions-open" ||
+    say "the open pull requests could not be listed; an older one of the assumptions may stay open"
+  awk -v new="$branch" 'index($2, "loop/assumptions-") == 1 && $2 != new { print $1 }' "$state/loop/assumptions-open" |
+    while read -r number; do
+      "$gh" pr close "$number" --repo "$(repo_slug)" --comment "Claude Code $_version での確かめ直しのPRに置き換えた。" >&2 </dev/null ||
+        say "pull request $number could not be closed"
+    done
+  rm -f "$state/loop/assumptions-open"
 }
 
 # recheck_done: that branch's version is dealt with.
