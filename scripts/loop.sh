@@ -4,16 +4,19 @@
 # person's credentials; the agents it starts have none (scripts/loop-agent.sh).
 # INV-12: nothing here applies a change. A change goes out as a draft pull request with its eval results, a report
 # without a change as an issue, and the one reference moved is `stable`, to a commit that passed the evals. The one
-# change merged without a person is the pins of the external skills and plugins (scripts/loop-pins.sh).
+# change merged without a person is the pins of the external skills and plugins (scripts/loop-pins.sh). The one kind
+# of pull request closed without a person is the loop's own for the assumptions, when a newer one replaces it.
 # Usage: loop.sh run                     one daily run of every loop
 #        loop.sh push COMMIT REF         push COMMIT to REF; only refs/heads/loop/* and refs/heads/stable
 #        loop.sh advance COMMIT          move stable to COMMIT; only with the record of a pass
 #        loop.sh stale [VERSIONS]        print the entries of the version list checked more than 90 days ago
 #        loop.sh old-assumptions VERSION [FILE]   print the assumptions checked on an older Claude Code
+#        loop.sh recheck VERSION COMMIT  check the assumptions of COMMIT that are older than VERSION, and report
 #        loop.sh remeasure COMMIT        print the results of leaving each part out, and the retirement proposals
 #        loop.sh audits COMMIT           print the results of the two audits on COMMIT
 #   USKN_LOOP_GH     the GitHub CLI (default: gh)
 #   USKN_LOOP_FINDER a stand-in for scripts/find-versions.js (for tests)
+#   USKN_LOOP_PROBE  a stand-in for scripts/probe-assumptions.js run (for tests)
 #   USKN_LOOP_REPO   owner/name on GitHub (default: read from the remote origin)
 #   USKN_EVAL_REPO   where the eval tasks are cloned from (default: origin's address with -evals added)
 #   USKN_EVAL_TASKS  a checkout of the eval tasks to use as it is
@@ -511,6 +514,112 @@ Test-Exempt: config: 版の一覧の値だけを変える"
   rm -rf "$tmp"
 }
 
+# prober ARGS...: run scripts/probe-assumptions.js, with the node that install put in the user layer when it is there.
+# Its starts have fixed prompts and see the person's setup on purpose: that setup is what they check.
+prober() {
+  if [ "$1" = run ] && [ -n "${USKN_LOOP_PROBE:-}" ]; then
+    "$USKN_LOOP_PROBE" "$@"
+  else
+    (PATH="${HOME:-}/.claude/uskn-harness/tools/bin:$PATH" && export PATH && export USKN_LOOP_ROOT="$root" USKN_LOOP_CLAUDE="$claude" &&
+      node "$here/probe-assumptions.js" "$@")
+  fi
+}
+
+# recheck VERSION COMMIT: check the facts of COMMIT's assumptions table that were checked on an older Claude Code
+# than VERSION. The rows that still hold move to VERSION in a draft pull request; when none does, the report is an
+# issue. Once for each version; a night on which the API refused a start, or GitHub did, does not count.
+recheck() {
+  if [ "$(cat "$state/loop/assumptions-checked" 2>/dev/null || true)" = "$1" ]; then return 0; fi
+  # A night pushed the branch and could not open the pull request: that is tried once more, with that night's report.
+  if [ -f "$state/loop/assumptions-branch" ]; then
+    recheck_pr || say "no pull request for the branch $(cat "$state/loop/assumptions-branch"); a person can open it"
+    recheck_done
+    if [ "$(cat "$state/loop/assumptions-checked")" = "$1" ]; then return 0; fi
+  fi
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/uskn-recheck.XXXXXX")
+  _done=0
+  recheck_in "$tmp" "$1" "$2" || _done=$?
+  if [ -d "$tmp/tree" ]; then git -C "$root" worktree remove --force "$tmp/tree"; fi
+  rm -rf "$tmp"
+  return "$_done"
+}
+
+# recheck_pr: open the draft pull request of the branch that assumptions-branch names (`<branch> <version>`), and close
+# the loop's open ones for other versions, which it replaces.
+recheck_pr() {
+  read -r branch _version <"$state/loop/assumptions-branch"
+  "$gh" pr create --draft --repo "$(repo_slug)" --base main --head "$branch" \
+    --title "前提の確かめ直し：Claude Code $_version" --body-file "$state/loop/assumptions-body" >&2 || return 1
+  # A fork can name a branch the same way: only this repository's own are the loop's.
+  "$gh" pr list --repo "$(repo_slug)" --state open --limit 100 --json number,headRefName,isCrossRepository \
+    --jq '.[] | select(.isCrossRepository | not) | "\(.number) \(.headRefName)"' >"$state/loop/assumptions-open" ||
+    say "the open pull requests could not be listed; an older one of the assumptions may stay open"
+  awk -v new="$branch" 'index($2, "loop/assumptions-") == 1 && $2 != new { print $1 }' "$state/loop/assumptions-open" |
+    while read -r number; do
+      "$gh" pr close "$number" --repo "$(repo_slug)" --comment "Claude Code $_version での確かめ直しのPRに置き換えた。" >&2 </dev/null ||
+        say "pull request $number could not be closed"
+    done
+  rm -f "$state/loop/assumptions-open"
+}
+
+# recheck_done: that branch's version is dealt with.
+recheck_done() {
+  awk '{ print $2 }' "$state/loop/assumptions-branch" >"$state/loop/assumptions-checked"
+  rm -f "$state/loop/assumptions-branch" "$state/loop/assumptions-body"
+}
+
+# recheck_in FOLDER VERSION COMMIT: the work of recheck. Each step that can fail returns: a shell ignores `set -e`
+# in a command before `||`.
+recheck_in() {
+  git -C "$root" show "$3:docs/assumptions.md" >"$1/table" || return 1
+  prober wanted "$1/table" "$2" >"$1/wanted" || return 1
+  if [ ! -s "$1/wanted" ]; then return 0; fi
+  mkdir -p "$state/loop"
+  rm -rf "$state/loop/assumptions"
+  # shellcheck disable=SC2046
+  USKN_PROBE_VERSION=$2 prober run "$3" "$state/loop/assumptions" $(cat "$1/wanted") >"$1/results" || {
+    say "the checks of the assumptions did not run to the end; nothing reported this run"
+    return 1
+  }
+  git -C "$root" worktree add -q --detach "$1/tree" "$3" || return 1
+  prober record "$1/tree/docs/assumptions.md" "$1/results" "$2" "$today" >"$1/report" || return 1
+  {
+    echo "Claude Code $2 で、確かめた版がそれより古い前提を確かめた（\`scripts/probe-assumptions.js\`）。起動の記録は、ループの端末の \`.harness/loop/assumptions/\` にある。"
+    echo
+    cat "$1/report"
+  } >"$1/body"
+  if git -C "$1/tree" diff --quiet; then
+    issue "前提の確かめ直し：Claude Code $2" "$1/body" || return 1
+  else
+    if [ -n "${USKN_EVAL_KEY:-}" ]; then
+      sh "$here/eval.sh" score "$3" 1 >"$1/score" || return 1
+      {
+        echo
+        echo "## 評価の結果"
+        echo
+        echo "変更は文書だけなので、元のコミット \`$3\` の、この版での結果を示す。"
+        echo
+        echo "| 課題 | 結果 |"
+        echo "|---|---|"
+        awk '{ printf "| %s | %s/3 |\n", $1, $2 }' "$1/score"
+      } >>"$1/body"
+    fi
+    git -C "$1/tree" commit -q --no-verify -am "前提の一覧を Claude Code $2 で確かめ直す
+
+前提の確かめ直しのループが作った変更である。確認の結果はPRの本文にある。" || return 1
+    branch=loop/assumptions-$2
+    # A branch of that name is left from a night that was cut off.
+    if [ -n "$(git -C "$root" ls-remote origin "refs/heads/$branch")" ]; then branch=$branch-$today; fi
+    push "$(git -C "$1/tree" rev-parse HEAD)" "refs/heads/$branch" || return 1
+    cp "$1/body" "$state/loop/assumptions-body"
+    echo "$branch $2" >"$state/loop/assumptions-branch"
+    recheck_pr || return 1
+    recheck_done
+    return 0
+  fi
+  echo "$2" >"$state/loop/assumptions-checked"
+}
+
 # started PID: print when the process started, or nothing when it is gone or `ps` cannot be run.
 started() {
   LC_ALL=C TZ=UTC ps -o lstart= -p "$1" 2>/dev/null || true
@@ -639,6 +748,8 @@ run() {
     echo "$USKN_EVAL_KEY" >"$state/loop/followed"
   fi
 
+  recheck "$version" "$main" || say "the assumptions are checked again the next night"
+
   # The skill-trigger cases run on the night of a new model, and when the skills' descriptions on stable changed.
   has_cases=no
   if git -C "$root" cat-file -e "$stable:plugin/evals" 2>/dev/null; then has_cases=yes; fi
@@ -680,6 +791,7 @@ case $cmd in
   advance) [ $# -eq 1 ] || usage; advance "$@" ;;
   stale) stale "$@" ;;
   old-assumptions) [ $# -ge 1 ] || usage; old_assumptions "$@" ;;
+  recheck) [ $# -eq 2 ] || usage; recheck "$@" ;;
   remeasure) [ $# -eq 1 ] || usage; remeasure "$@" ;;
   audits) [ $# -eq 1 ] || usage; audits "$@" ;;
   *) usage ;;
