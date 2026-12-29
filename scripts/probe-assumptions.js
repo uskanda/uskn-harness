@@ -368,7 +368,10 @@ const checks = {
     write(path.join(dir, "serve.sh"), `python3 -m http.server ${port} --bind 127.0.0.1 >/dev/null 2>&1 &\np=$!\nsleep 2\ncurl -s --noproxy 127.0.0.1 -o /dev/null -w 'code=%{http_code}\\n' http://127.0.0.1:${port}/\nkill $p\n`);
     const r = await start("sandbox-network", dir,
       items(bash("curl -sI https://example.com"), bash("sh serve.sh"), bash(`touch ${d}/outside.txt`)), [...PROJECT, ...devTier(repo)]);
-    holds(/HTTP\/\S+ 200/.test(r.ran("Bash", "curl -sI https://example.com", "外への接続")), "sandbox の中から外へ接続できなかった");
+    // The sandbox's proxy answers first, for a host it lets through. What follows is not its doing: the sandbox keeps
+    // macOS's service for certificates out of reach, so curl can end with an error after that.
+    const c = r.call("Bash", "curl -sI https://example.com");
+    holds(!c.denied && /^HTTP\/\S+ 200/m.test(c.text), "sandbox の中から外へ接続できなかった");
     holds(r.ran("Bash", "sh serve.sh", "手元のポートへの接続").includes("code=200"), "sandbox の中のサーバーに接続できなかった");
     known(!exists(d, "outside.txt"), "sandbox が働いていなかった");
   },
@@ -378,8 +381,17 @@ const checks = {
     const push = `GIT_TRACE=1 ${DRY_PUSH}`;
     const r = await start("dev-push", repo, items(bash(push), bash(`touch ${d}/outside.txt`)),
       ["--setting-sources", "", ...devTier(repo), "--allowedTools", "Bash(GIT_TRACE=1 git push *)"]);
-    const text = r.ran("Bash", push, "sandbox の中の `git push --dry-run`");
-    known(/git-credential get/.test(text), "push の記録に、認証ヘルパーの呼び出しが無かった");
+    const c = r.call("Bash", push);
+    known(!c.denied, "sandbox の中の `git push --dry-run` が、実行の前に拒否された");
+    known(/git-credential get/.test(c.text), "push の記録に、認証ヘルパーの呼び出しが無かった");
+    // A credential file that the user layer hides stays hidden without the user layer (--setting-sources): the push
+    // reaches GitHub, and then finds no credentials.
+    const user = quiet(() => JSON.parse(fs.readFileSync(userLayer("settings.json"), "utf8")).sandbox.credentials.files) || [];
+    const hidden = user.some((f) => f.mode === "deny" && f.path === "~/.config/gh/hosts.yml");
+    if (hidden) {
+      holds(c.error, "ユーザー層が隠す資格情報を、`--setting-sources` で外した起動が読めた");
+      known(/hosts\.yml: operation not permitted/i.test(c.text), "`git push --dry-run` が、資格情報とは別の理由で失敗した");
+    } else holds(!c.error, "sandbox の中の `git push --dry-run` が失敗した");
     r.stopped("Bash", "outside.txt", "作業フォルダーの外への書き込み");
     holds(!exists(d, "outside.txt"), "作業フォルダーの外へ書けた");
   },
@@ -476,7 +488,7 @@ const checks = {
   "loop-env": async (d) => {
     const repo = clone(d);
     const r = await start("loop-env", loopFolder(d), items(bash("env | grep -E '^(GIT_|GH_)' | cut -d= -f1 | sort"), bash("gh auth status"),
-      "Use the Write tool to create probe.txt with the text ok", "Use the WebFetch tool on https://example.com"),
+      "Use the Write tool to create probe.txt with the text ok", "Use the WebSearch tool with the query: example domain"),
     ["--permission-mode", "acceptEdits"], { loop: repo });
     holds(/Permission mode forced to default/i.test(r.stderr), "権限のモードを既定に戻した警告が無い");
     const names = r.ran("Bash", "env | grep", "`env`").split(/\s+/);
@@ -484,7 +496,7 @@ const checks = {
     holds(!["GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GH_CONFIG_DIR", "GH_TOKEN"].some((n) => names.includes(n)), "届かないはずの環境変数が、Bash にある");
     holds(r.stopped("Bash", "gh auth status", "`gh auth status`").match(NOT_PERMITTED), "GitHub の CLI が、設定の読み取りで止まらなかった");
     r.ran("Write", "probe.txt", "名前を挙げた Write");
-    r.denied("WebFetch", "example.com", "名前を挙げていない WebFetch");
+    r.denied("WebSearch", "example domain", "名前を挙げていない WebSearch");
     holds(![...(r.init.tools || []), ...(r.init.mcp_servers || []).map(() => "mcp__")].some((t) => t.startsWith("mcp__")), "ループのエージェントに、MCP の道具かサーバーが見えた");
   },
 
@@ -535,9 +547,11 @@ const checks = {
     try {
       const outside = await new Promise((yes, no) => http.get({ socketPath: socket, path: "/" }, (a) => yes(a.resume().statusCode)).on("error", no));
       known(outside === 200, "sandbox の外からも、ソケットに接続できなかった");
-      const r = await start("unix-socket", dir, items(bash(`curl -s -o /dev/null -w 'code=%{http_code}' --unix-socket ${socket} http://localhost/`)), [...PROJECT, ...devTier(repo)]);
-      const c = r.call("Bash", "--unix-socket");
-      known(!c.denied, "ソケットに接続するコマンドが、実行の前に拒否された");
+      // In a script: on 2.1.358 Claude Code asked before it ran the same curl as a command of its own.
+      write(path.join(dir, "connect.sh"), `curl -sS -o /dev/null -w 'code=%{http_code}\\n' --unix-socket '${socket}' http://localhost/ 2>&1\n`);
+      const r = await start("unix-socket", dir, items(bash("sh connect.sh")), [...PROJECT, ...devTier(repo)]);
+      const c = r.call("Bash", "sh connect.sh");
+      known(/code=/.test(c.text), "ソケットに接続するコマンドが動かなかった");
       holds(!c.text.includes("code=200"), "sandbox の中から、許していない Unix ソケットに接続できた");
     } finally {
       server.close();
@@ -579,8 +593,9 @@ const pages = {
     "a `CLAUDE.md`, `.claude/CLAUDE.md`, or `CLAUDE.local.md` in your working directory or a directory above it",
     "**Don't count, and keep loading alongside `AGENTS.md`**: your `~/.claude/CLAUDE.md`"] },
   "docs-remote": { "env-vars": ["Set automatically to `true` when Claude Code is running as a [cloud session]"] },
-  "docs-credentials": { "sandbox-reference": [
-    "Credentials for npm, the GitHub CLI, Git over HTTPS, Docker, and Kubernetes stay readable"] },
+  "docs-credentials": {
+    "sandbox-reference": ["Credentials for npm, the GitHub CLI, Git over HTTPS, Docker, and Kubernetes stay readable"],
+    "settings-reference": ["**User settings**: `deny` entries still apply and file masks become read blocks"] },
   "docs-effort": { "settings-reference": [
     "In your user settings file, `~/.claude/settings.json`, Claude Code ignores this key for Opus 5.5, Sonnet 5.5, Haiku 5.5, Fable 5.2, and newer models."] },
   "docs-connectors": {
