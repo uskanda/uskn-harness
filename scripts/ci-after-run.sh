@@ -112,7 +112,7 @@ fi
   echo
   cat "$tmp/table"
   echo
-  echo "- 結果が「$UNASSIGNED」のジョブは、検査されていない。GitHubの画面で再実行するか、その系統の端末で \`make verify\` を実行して確かめる。"
+  echo "- 結果が「${UNASSIGNED}」のジョブは、検査されていない。GitHubの画面で再実行するか、その系統の端末で \`make verify\` を実行して確かめる。"
   echo "- ほかの結果のジョブは、実行の記録を読み、直すPRを出す。"
   echo "- 後の実行も通らなかったときは、\`after-verify\` のワークフローが、このissueに書き足す。通ったときは、人かエージェントがこのissueを閉じる。"
   echo
