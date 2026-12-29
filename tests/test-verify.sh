@@ -85,6 +85,24 @@ pr_runs_linux_alone() {
   named_for_runner verify-macos
 }
 
+# The sh of macOS (bash 3.2) takes the first byte of a multibyte letter for a part of the variable's name before it
+# when the locale is UTF-8, and stops there under `set -u`. It does the same for a dollar sign with no name; a
+# positional parameter, as in "$1", is read rightly.
+# The macOS runner has such a locale, a pull request runs on Linux alone, and dash reads the name rightly: so the
+# files are searched, which fails on every system. Where such a letter follows, the name is written with braces,
+# and a dollar sign meant as a letter with a backslash.
+no_variable_before_multibyte() {
+  # The pattern is meant as written.
+  # shellcheck disable=SC2016
+  found=$(cd "$ROOT" && LC_ALL=C grep -n -E '\$([A-Za-z_][A-Za-z0-9_]*)?[^[:print:][:space:]]' \
+    scripts/*.sh tests/*.sh bin/uskn-harness .githooks/pre-push templates/*/.githooks/pre-push || true)
+  if [ -n "$found" ]; then
+    echo "a multibyte letter follows a variable's name or a dollar sign; write the name with braces:"
+    echo "$found"
+    return 1
+  fi
+}
+
 # The usual test run gives each file a temporary folder and removes it, with whatever the file left there.
 run_leaves_no_temp_files() {
   d=$(scratch)
@@ -147,6 +165,7 @@ it "INV-03：CIの設定が make verify を呼ぶ" ci_calls_verify
 it "INV-05：CIが、LinuxとmacOSの両方で検証規約を実行する" ci_on_linux_and_macos
 it "INV-05：CIが、make setup で道具を入れる" ci_setup_before_verify
 it "CIは、PRではLinuxだけで検証規約を実行し、macOSではmainへのpushの後に実行する" pr_runs_linux_alone
+it "シェルのスクリプトは、変数の名前のすぐ後ろに、ASCIIでない文字を書かない" no_variable_before_multibyte
 it "テストの実行は、テストが作った一時ファイルを残さない" run_leaves_no_temp_files
 it "テストがすべて通ったとき、テストの実行は件数の1行だけを出す" quiet_when_passing
 it "テストが失敗したとき、テストの実行は失敗したテストの名前とログを全文で出し、通ったテストは出さない" failures_in_full
