@@ -17,8 +17,9 @@ and checks hold the rules it needs, and they win where they differ from this fil
   When a question for the owner or planned work remains, open it as a draft, start its description with what
   remains, and mark it ready once that is settled.
 - Keep temporary files under `$TMPDIR`. Leave a temporary folder before you remove it.
-- Run `cd` as a call of its own, and `git`, `gh` and `glab` as one plain command each, with no pipe, `&&` or
-  `$(...)`. A compound command can be refused, or run inside the sandbox without its sign-in.
+- Run `cd` alone, and `git`, `gh`, `glab` one plain call each: a pipe, `&&`, `$(...)`, `>` or `git -C`
+  loses sign-in.
+- Leave the sandbox only after it stops a command. For root wrappers, `uskn-harness sudo <name>`.
 - Write memory files with Edit or Write, not from the shell.
 - Do not ask before you read, work on a feature branch, or open a pull or merge request.
 - Ask once, at the start, for all that only the owner can do (a secret, a device, an account), and work on

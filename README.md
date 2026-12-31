@@ -421,6 +421,10 @@ Claude Codeのユーザー層の設定は `~/.claude/settings.json` の1つだ�
 - 重ねるには、`install` が入れる `node` を使う。まだ無い端末では、共通の設定だけを置いて失敗する。もう一度 `install` を実行すると、端末の設定を重ねる。
 - `doctor` は、ホスト名と同じ名前の端末の設定も含めて比べる。
 - 端末の設定でも、sandboxの外で動かすコマンド（`excludedCommands`）を、確認なしの許可の一覧に入れない。git は別名で任意のコマンドを起動できるので、確認なしにsandboxの外で動いてしまう。
+- sandboxの外で動かす物は、その場の判断で外さず、端末の設定の `excludedCommands` に名前で並べる。先に、書き込み先（`allowWrite`）と接続先（`allowedDomains`）の許可で、中で動かせないかを見る。
+  - 一覧が効くのは、コマンドを1つだけ単独で打ったときである。`cd` や `&&` との連結、`git -C`、`$(...)`、ファイルへの出力があると、中で動く。
+  - `sudo` で始まるコマンドは、一覧に書いても中で動く。所有者が `/usr/local/libexec/claude-sudo/` に置いたラッパーは、`uskn-harness sudo <ラッパー名>` で呼ぶ。`ms-approve` は起動しない。
+  - 渡されたプログラムを何でも起動するコマンド（`mise *`、`npx *` など）は、一覧に入れない。
 - 端末の設定でも、すべてのUnixソケットへの接続（`allowAllUnixSockets`）を許さない。Dockerのソケットに届くと、端末を操作できる。要るソケットだけを `allowUnixSockets` に並べる（macOSだけで効く）。
 - effort は、最上位の `effortLevel` ではなく、モデルごとの `modelSettings` に書く。ユーザー層の最上位の `effortLevel` は、Opus 5.5 以降のモデルで無視される。
 - ハーネスのプラグインは、`main` の参照で追う。dotfilesも、cloneとmarketplaceを `main` に合わせる。
