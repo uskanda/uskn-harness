@@ -366,6 +366,77 @@ host_excluded_commands_not_allowed() {
   done
 }
 
+# Claude Code keeps a call that starts with sudo, eval, or xargs in the sandbox, whatever the list says
+# (docs/assumptions.md), so such an entry only looks as if it worked.
+host_exclusions_take_effect() {
+  for s in "$ROOT"/hosts/*/settings.json; do
+    if json_values "$s" 'sandbox.excludedCommands[]' | grep -E '^(sudo|eval|xargs|unshare|cd)( |$)'; then
+      echo "no effect: $s"
+      return 1
+    fi
+  done
+}
+
+# A launcher that starts any program given to it takes every program out of the sandbox.
+host_exclusions_name_tools() {
+  for s in "$ROOT"/hosts/*/settings.json; do
+    if json_values "$s" 'sandbox.excludedCommands[]' |
+      grep -xE '(\*|sh|bash|zsh|env|nohup|time|timeout|node|npx|pnpm|npm|bun|bunx|python|python3|make|mise|mise (x|exec|run|r)|go|go run|script|osascript|open) ?\*?'; then
+      echo "takes any program out: $s"
+      return 1
+    fi
+  done
+}
+
+# A host that allows root wrappers with `sudo -n` runs `uskn-harness sudo` outside the sandbox, but never without the
+# permission mode's review: uskn-harness is a script of the user's own, so an agent that changed it would otherwise
+# run anything outside the sandbox unseen.
+host_root_wrappers_reviewed() {
+  for s in "$ROOT"/hosts/*/settings.json; do
+    if json_values "$s" 'permissions.allow[]' | grep -E '^Bash\((sh )?[^ ]*uskn-harness( sudo.*| ?\*)?\)$'; then
+      echo "$s: runs without review"
+      return 1
+    fi
+    json_values "$s" 'permissions.allow[]' | grep -q '^Bash(sudo -n /usr/local/libexec/claude-sudo/' || continue
+    json_has "$s" 'sandbox.excludedCommands[]' 'uskn-harness *' || { echo "$s: uskn-harness stays inside"; return 1; }
+  done
+}
+
+# root_wrappers DIR: a `sudo` in DIR/bin that writes its arguments, one per line, to DIR/args, and wrappers in DIR/w.
+root_wrappers() {
+  mkdir -p "$1/bin" "$1/w"
+  printf '%s\n' '#!/bin/sh' 'printf "%s\n" "$@" >"$(dirname "$0")/../args"' 'exit 7' >"$1/bin/sudo"
+  for w in ms-read ms-approve; do printf '#!/bin/sh\n' >"$1/w/$w"; done
+  chmod +x "$1/bin/sudo" "$1/w/ms-read" "$1/w/ms-approve"
+}
+
+run_sudo() {
+  _d=$1
+  shift
+  PATH="$_d/bin:$PATH" USKN_HARNESS_SUDO_DIR="$_d/w" sh "$ROOT/bin/uskn-harness" sudo "$@"
+}
+
+sudo_runs_wrapper() {
+  d=$(scratch)
+  root_wrappers "$d"
+  code=0
+  run_sudo "$d" ms-read 'a b' --flag || code=$?
+  test "$code" = 7
+  printf '%s\n' -n "$d/w/ms-read" 'a b' --flag | cmp - "$d/args"
+}
+
+sudo_refuses_others() {
+  d=$(scratch)
+  root_wrappers "$d"
+  for n in ms-approve ms-none /bin/sh ../bin/sudo . .. -u ''; do
+    if run_sudo "$d" "$n" 2>"$d/err"; then echo "ran: $n"; return 1; fi
+    test ! -e "$d/args" || { echo "reached sudo: $n"; return 1; }
+    test -s "$d/err"
+  done
+  fails run_sudo "$d" 2>/dev/null
+  test ! -e "$d/args"
+}
+
 # Every Unix socket includes Docker's, which controls the host.
 no_all_unix_sockets() {
   for s in $SHIPPED $USER_LAYER; do
@@ -469,6 +540,11 @@ it "dev の設定は、sandboxの中から npm と Docker の資格情報を読�
 it "dev の設定は、Claude Codeのサインインのファイルを、Readの道具にも、sandboxの中のコマンドにも読ませない" dev_hides_claude_sign_in
 it "配る設定のどれも、エージェントが skills.sh の一覧からスキルを入れるコマンドを拒否し、似た形の無害なコマンドは拒否しない" skills_add_denied
 it "端末の設定は、sandboxの外で動かすコマンドを、確認なしの許可の一覧に入れない" host_excluded_commands_not_allowed
+it "端末の設定は、sandboxの外で動かす一覧に、sudo のように書いても効かないコマンドを入れない" host_exclusions_take_effect
+it "端末の設定は、sandboxの外で動かす一覧に、渡されたプログラムを何でも起動するコマンドを入れない" host_exclusions_name_tools
+it "端末の設定は、uskn-harness sudo をsandboxの外で動かし、確認なしの許可の一覧には入れない" host_root_wrappers_reviewed
+it "uskn-harness sudo は、所有者が置いたラッパーを、引数を変えずに sudo -n で起動し、終了コードを返す" sudo_runs_wrapper
+it "uskn-harness sudo は、置いていない名前、パス、承認のラッパーを起動しない" sudo_refuses_others
 it "配る設定と端末の設定のどれも、sandboxの中からすべてのUnixソケットへの接続を許さない" no_all_unix_sockets
 it "ユーザー層に置く設定は、新しいモデルで無視される最上位の effortLevel を持たない" user_layer_effort_per_model
 it "モデルを選ぶ端末の設定は、そのモデルの effort を modelSettings で指定する" host_model_has_effort

@@ -24,8 +24,12 @@
 #                                   and plugin (claude plugin marketplace update / plugin update), and trust what
 #                                   doctor reports; --yes answers install's question alone, and trust always asks at a
 #                                   terminal
+#   sudo NAME [arguments...]        run the root wrapper NAME that the owner placed on this machine, as
+#                                   `sudo -n WRAPPER arguments...`. Claude Code keeps a call that starts with sudo in the
+#                                   sandbox, where sudo cannot run; a host's settings run this form outside it
 #   untrusted [claude arguments...] start Claude Code in the `untrusted` sandbox tier
 # USKN_HARNESS_VERSIONS names another version list (for tests); the default is the clone's versions.txt.
+# USKN_HARNESS_SUDO_DIR names another folder of root wrappers (for tests); sudoers still decides what sudo runs.
 # USKN_HARNESS_HOSTS names another folder of host settings, USKN_HARNESS_PRIVATE another file of private settings,
 # and USKN_HARNESS_NODE another node (all for tests).
 set -eu
@@ -51,6 +55,7 @@ usage() {
   echo "       uskn-harness trust [--yes] NAME..." >&2
   echo "       uskn-harness capture [--dry-run] [--yes] [--host NAME | --no-host]" >&2
   echo "       uskn-harness update [--yes]" >&2
+  echo "       uskn-harness sudo NAME [arguments...]" >&2
   echo "       uskn-harness untrusted [claude arguments...]" >&2
   exit 2
 }
@@ -1363,6 +1368,29 @@ untrusted() {
   exec env -i CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 "$@"
 }
 
+# sudo_wrapper NAME [ARGS...]: the wrappers are what the owner approved; approving more (ms-approve) stays with the owner.
+sudo_wrapper() {
+  [ $# -ge 1 ] || usage
+  _dir=${USKN_HARNESS_SUDO_DIR:-/usr/local/libexec/claude-sudo}
+  _name=$1
+  shift
+  case $_name in
+    ms-approve)
+      echo "sudo: only the owner runs $_name" >&2
+      exit 1
+      ;;
+    '' | [!a-z]* | *[!a-z0-9-]*)
+      echo "sudo: not the name of a wrapper: '$_name'" >&2
+      exit 1
+      ;;
+  esac
+  if [ ! -f "$_dir/$_name" ]; then
+    echo "sudo: no wrapper $_name in $_dir" >&2
+    exit 1
+  fi
+  exec sudo -n "$_dir/$_name" "$@"
+}
+
 # The environment variables an untrusted session keeps: where things are, the terminal, the locale, and how to
 # reach the network.
 UNTRUSTED_ENV="HOME PATH USER LOGNAME SHELL TMPDIR TZ TERM COLORTERM TERM_PROGRAM LANG LC_ALL LC_CTYPE
@@ -1377,6 +1405,7 @@ case $cmd in
   init) init "$@" ;;
   doctor) doctor "$@" ;;
   trust) trust "$@" ;;
+  sudo) sudo_wrapper "$@" ;;
   untrusted) untrusted "$@" ;;
   capture) capture "$@" ;;
   update) update "$@" ;;
