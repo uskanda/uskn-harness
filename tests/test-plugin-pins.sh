@@ -49,7 +49,8 @@ prose_names_nothing() {
   # An upstream can write the ending of a file in capitals.
   echo 'Run `npx capital-tool` now.' >"$d/s/SETUP.MD"
   sh "$ROOT/scripts/check-names.sh" --list "$d/s" >"$d/out"
-  printf '%s\n' "npm capital-tool" "npm real-tool" "pypi fenced-pkg" | diff - "$d/out"
+  printf '%s\n' "npm capital-tool" "npm real-tool" "pypi fenced-pkg" >"$d/want"
+  diff "$d/want" "$d/out"
 }
 
 moves_only_its_entry() {

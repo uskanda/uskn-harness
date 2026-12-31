@@ -500,6 +500,16 @@ host_hides_gh_when_git_excluded() {
   done
 }
 
+# Inside the macOS sandbox, /usr/bin/diff reads neither a pipe nor /dev/null, so `make verify` and `install --dry-run`
+# would fail there.
+diff_reads_files() {
+  if grep -nE '(^|[^a-z_-])diff( +-[A-Za-z]+| +-L +[^ ]+)*( +[^ |]+)? +(-|/dev/null)( |$)' "$ROOT"/scripts/*.sh "$ROOT"/tests/*.sh "$ROOT/bin/uskn-harness" |
+    grep -v '^[^:]*:[0-9]*:[[:space:]]*#'; then
+    echo "diff reads a pipe or /dev/null"
+    return 1
+  fi
+}
+
 tests_stay_in_tmpdir() {
   tmp="/$(printf 't''mp')"
   for f in "$ROOT"/tests/*.sh; do
@@ -552,5 +562,6 @@ it "会話の記録の保存日数を決める端末の設定は、60日以上�
 it "端末の設定は、ハーネスのプラグインを main の参照で追う" hosts_follow_main
 it "端末の設定は、固定したハーネスのmarketplaceだけを自動で更新し、ほかのmarketplaceを自動で更新しない" hosts_update_harness_alone
 it "git と gh をsandboxの外で動かす端末の設定は、sandboxの中から gh のトークンを読ませない" host_hides_gh_when_git_excluded
+it "スクリプトとテストが、macOSのsandboxの中で落ちる、パイプか /dev/null を diff に読ませる書き方をしていない" diff_reads_files
 it "テストが、\$TMPDIR の外に一時ファイルを作る書き方をしていない" tests_stay_in_tmpdir
 finish

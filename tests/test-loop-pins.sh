@@ -107,7 +107,8 @@ records_new_commits() {
   night "$w" 2026-12-02
   new=$(commit "$w/up" p/SKILL.md 'Build first, then test.')
   night "$w" 2026-12-03
-  printf '%s\n' "2026-12-01 file://$w/up $base" "2026-12-03 file://$w/up $new" | diff - "$w/state/loop/upstreams"
+  printf '%s\n' "2026-12-01 file://$w/up $base" "2026-12-03 file://$w/up $new" >"$w/want"
+  diff "$w/want" "$w/state/loop/upstreams"
   grep -q 'could not read .*nowhere' "$w/log/err"
 }
 
