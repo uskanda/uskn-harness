@@ -388,14 +388,17 @@ host_exclusions_name_tools() {
   done
 }
 
-# Each root wrapper a host allows with `sudo -n` is also allowed in the form that runs outside the sandbox.
-host_root_wrappers_reachable() {
+# A host that allows root wrappers with `sudo -n` runs `uskn-harness sudo` outside the sandbox, but never without the
+# permission mode's review: uskn-harness is a script of the user's own, so an agent that changed it would otherwise
+# run anything outside the sandbox unseen.
+host_root_wrappers_reviewed() {
   for s in "$ROOT"/hosts/*/settings.json; do
-    json_values "$s" 'permissions.allow[]' | sed -n 's|^Bash(sudo -n /usr/local/libexec/claude-sudo/\(.*\))$|\1|p' |
-      while IFS= read -r w; do
-        json_has "$s" 'permissions.allow[]' "Bash(uskn-harness sudo $w)" || { echo "$s: not reachable: $w"; exit 1; }
-        json_has "$s" 'sandbox.excludedCommands[]' 'uskn-harness *' || { echo "$s: uskn-harness stays inside"; exit 1; }
-      done || return 1
+    if json_values "$s" 'permissions.allow[]' | grep -E '^Bash\((sh )?[^ ]*uskn-harness( sudo.*| ?\*)?\)$'; then
+      echo "$s: runs without review"
+      return 1
+    fi
+    json_values "$s" 'permissions.allow[]' | grep -q '^Bash(sudo -n /usr/local/libexec/claude-sudo/' || continue
+    json_has "$s" 'sandbox.excludedCommands[]' 'uskn-harness *' || { echo "$s: uskn-harness stays inside"; return 1; }
   done
 }
 
@@ -539,7 +542,7 @@ it "配る設定のどれも、エージェントが skills.sh の一覧から�
 it "端末の設定は、sandboxの外で動かすコマンドを、確認なしの許可の一覧に入れない" host_excluded_commands_not_allowed
 it "端末の設定は、sandboxの外で動かす一覧に、sudo のように書いても効かないコマンドを入れない" host_exclusions_take_effect
 it "端末の設定は、sandboxの外で動かす一覧に、渡されたプログラムを何でも起動するコマンドを入れない" host_exclusions_name_tools
-it "端末の設定が sudo -n で許すラッパーは、sandboxの外で動く uskn-harness sudo の形でも許されている" host_root_wrappers_reachable
+it "端末の設定は、uskn-harness sudo をsandboxの外で動かし、確認なしの許可の一覧には入れない" host_root_wrappers_reviewed
 it "uskn-harness sudo は、所有者が置いたラッパーを、引数を変えずに sudo -n で起動し、終了コードを返す" sudo_runs_wrapper
 it "uskn-harness sudo は、置いていない名前、パス、承認のラッパーを起動しない" sudo_refuses_others
 it "配る設定と端末の設定のどれも、sandboxの中からすべてのUnixソケットへの接続を許さない" no_all_unix_sockets
