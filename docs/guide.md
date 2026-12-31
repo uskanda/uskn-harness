@@ -382,7 +382,7 @@ Claude Codeが第三者のmarketplaceに `claude-` で始まる名前を許さ�
 `dev` では、書き込めるのはプロジェクト、一時フォルダー、`/add-dir` で足したフォルダーだけである。
 ほかのリポジトリへの変更は、PRか引き継ぎの文書で渡す。
 一時のファイルは `$TMPDIR` の下に置く。テストも同じで、そうしないと `dev` の中で `make verify` が通らない。
-`dev` のsandboxの中からは、`~/.npmrc` と `~/.docker/config.json` を読めない。非公開のレジストリへの `npm install` は、sandboxの外で動かすか、端末の設定で戻す。
+`dev` のsandboxの中からは、`~/.npmrc`、`~/.docker/config.json`、`~/.claude/.credentials.json` を読めない。非公開のレジストリへの `npm install` は、sandboxの外で動かすか、端末の設定で戻す。
 スキルを skills.sh の一覧からエージェントに入れさせない（`npx skills add` は拒否される）。入れるスキルは人が選ぶ。
 Linuxでは、sandboxの中から開発サーバーのポートを開けない。起動のコマンドは、sandboxの外で動かすコマンドとして設定に書く。
 
