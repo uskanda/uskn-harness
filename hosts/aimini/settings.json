@@ -1,6 +1,7 @@
 {
   "cleanupPeriodDays": 60,
   "includeCoAuthoredBy": true,
+  "switchModelsOnFlag": false,
   "model": "opus[1m]",
   "modelSettings": {
     "claude-opus-5-6": { "effortLevel": "medium" }
