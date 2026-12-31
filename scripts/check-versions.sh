@@ -30,7 +30,7 @@ awk '
 ' "$list" || status=1
 
 tmp=$(mktemp "${TMPDIR:-/tmp}/uskn-versions.XXXXXX")
-trap 'rm -f "$tmp"' EXIT INT TERM
+trap 'rm -f "$tmp" "$tmp.market"' EXIT INT TERM
 pinned=$(awk '$1 == "action" { print $2 "@" $3 }' "$list")
 for f in "$workflows"/*.yml "$workflows"/*.yaml; do
   [ -e "$f" ] || continue
@@ -46,9 +46,11 @@ done
 
 if [ -f "$market" ]; then
   awk '$1 == "plugin" || $1 == "optional" || $1 == "trial" { print $2, $3 }' "$list" | sort >"$tmp"
-  market_plugins "$market" | sort | diff "$tmp" - >/dev/null || {
+  # From a file: inside the macOS sandbox, diff cannot read a pipe.
+  market_plugins "$market" | sort >"$tmp.market"
+  diff "$tmp" "$tmp.market" >/dev/null || {
     echo "check-versions: the external plugins of $market differ from the plugin, optional, and trial entries of $list:"
-    market_plugins "$market" | sort | diff "$tmp" - | sed -n 's/^[<>] /  /p'
+    diff "$tmp" "$tmp.market" | sed -n 's/^[<>] /  /p'
     status=1
   }
 elif grep -Eq '^(plugin|optional|trial) ' "$list"; then
