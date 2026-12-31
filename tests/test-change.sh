@@ -88,6 +88,42 @@ documents_only() {
   no_findings "$d"
 }
 
+# review_hint DIR: the lines of the last check that ask for a review.
+review_hint() {
+  grep '/code-review' "$1.out" || :
+}
+
+clean_code_change_asks_for_review() {
+  d=$(scratch)/r
+  conf_repo "$d"
+  expect "$d" 2
+  commit "$d" "テストを書く（赤）"
+  calc "$d" 2
+  commit "$d" "実装する"
+  run_check "$d"
+  test "$(review_hint "$d" | wc -l)" -eq 1
+  # It names what to review: without a target, a review of a pushed branch reads nothing.
+  review_hint "$d" | grep -qF "/code-review medium $(git -C "$d" rev-parse --short main)...HEAD"
+  # It is the last line, and a hint: the outcomes log has no kind for it.
+  test "$(tail -n 1 "$d.out")" = "$(review_hint "$d")"
+  no_findings "$d"
+}
+
+no_review_hint_otherwise() {
+  d=$(scratch)/r
+  conf_repo "$d"
+  echo 'more' >>"$d/README.md"
+  commit "$d" "文書を直す"
+  run_check "$d"
+  test -z "$(review_hint "$d")"
+  # A finding comes first: the review waits until the change is clean.
+  calc "$d" 2
+  commit "$d" "コードだけを変える"
+  run_check "$d"
+  has "$d" "finding no-test"
+  test -z "$(review_hint "$d")"
+}
+
 checker_change_noted() {
   d=$(scratch)/r
   conf_repo "$d"
@@ -551,6 +587,8 @@ it "新しいファイルへのテストは指摘にならず、弱い証拠と�
 it "Test-Exempt: の行に6つの種類のどれかと理由があるとき、テストの無い変更は指摘にならない" exempt_with_valid_kind
 it "Test-Exempt: の種類が6つのどれでもないとき、確認は指摘を出す" exempt_with_unknown_kind
 it "文書だけの変更は、テストと Test-Exempt: の行のどちらが無くても指摘にならない" documents_only
+it "コードを変えた変更に指摘が無いとき、確認は最後に、PRの前のレビューの案内を1行出す" clean_code_change_asks_for_review
+it "文書だけの変更と、指摘のある変更では、確認はレビューの案内を出さない" no_review_hint_otherwise
 it "確認の仕組みのファイルを変えた変更は、そのことが注記に出る" checker_change_noted
 it "動作の設定が無いとき、確認は report で動く" default_mode_is_report
 it "report では、指摘があっても検証は成功する" report_passes_with_findings
