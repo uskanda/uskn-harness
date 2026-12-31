@@ -56,16 +56,6 @@
       "Bash(sudo -n /usr/local/libexec/claude-sudo/ms-svc-cmd *)",
       "Bash(sudo -n /usr/local/libexec/claude-sudo/ms-read *)",
       "Bash(sudo -n /usr/local/libexec/claude-sudo/ms-trellis *)",
-      "Bash(uskn-harness sudo ms-job *)",
-      "Bash(uskn-harness sudo ms-nginx-reload)",
-      "Bash(uskn-harness sudo ms-deploy-main)",
-      "Bash(uskn-harness sudo ms-deploy-main --dry)",
-      "Bash(uskn-harness sudo ms-deploy-sha *)",
-      "Bash(uskn-harness sudo ms-svc-oneoff *)",
-      "Bash(uskn-harness sudo ms-bank-dump)",
-      "Bash(uskn-harness sudo ms-svc-cmd *)",
-      "Bash(uskn-harness sudo ms-read *)",
-      "Bash(uskn-harness sudo ms-trellis *)",
       "Bash(glab issue create *)",
       "Bash(glab mr create *)",
       "Bash(glab mr update *)",
@@ -88,7 +78,10 @@
   },
   "env": {
     "NODE_USE_ENV_PROXY": "1",
-    "PIP_USE_DEPRECATED": "legacy-certs"
+    "GOCACHE": "/Users/uskn/.cache/claude/go-build",
+    "GOMODCACHE": "/Users/uskn/.cache/claude/go-mod",
+    "KONAN_DATA_DIR": "/Users/uskn/.cache/claude/konan",
+    "PYTHONPYCACHEPREFIX": "/Users/uskn/.cache/claude/pycache"
   },
   "enabledPlugins": {
     "pstack@cursor-plugins": true,
@@ -132,12 +125,7 @@
         "~/Library/Preferences/.wrangler",
         "~/.gradle",
         "~/.android",
-        "~/.konan",
-        "~/go/pkg",
-        "~/Library/Caches/go-build",
-        "~/Library/Caches/com.apple.python",
-        "/private/tmp/pnpm-store-operation-locks-501",
-        "/private/var/folders/*/*/T"
+        "/private/tmp/pnpm-store-operation-locks-501"
       ],
       "denyWrite": [
         "~/.gradle/init.d",
@@ -147,9 +135,9 @@
       ]
     },
     "excludedCommands": [
-      "git *", "gh *", "glab *", "docker *", "container *", "claude *",
+      "git *", "gh *", "glab *", "docker *", "claude *",
       "uskn-harness *", "chezmoi *", "ssh *", "scp *",
-      "mise install *", "mise upgrade *",
+      "container build *", "container list *", "container ls *", "container logs *",
       "go get *", "go mod download *",
       "pnpm install *", "pnpm i *",
       "ps *", "pgrep *", "lsof *", "launchctl print *", "/usr/bin/log show *",
