@@ -362,7 +362,7 @@ install() {
     if linked "$rel"; then
       conflict "$rel is, or lies under, a symbolic link; left as is (remove the link to let install place the file)"
     elif [ ! -e "$target" ]; then
-      diff -u -L /dev/null -L "b/$rel" "$work/empty" "$work/stage/$rel" || true
+      diff -u -L "/dev/null" -L "b/$rel" "$work/empty" "$work/stage/$rel" || true
       echo "new $rel" >>"$work/changes"
     elif same_content "$target" "$work/stage/$rel" "$rel"; then
       if is_managed "$rel" && cmp -s "$target" "$work/stage/$rel"; then echo "keep $rel" >>"$work/changes"; fi
