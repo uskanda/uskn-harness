@@ -267,4 +267,8 @@ echo "$NAME: $findings finding(s), mode $mode"
 if [ "$mode" = enforce ] && [ "$findings" -gt 0 ]; then
   exit 1
 fi
+# A hint for the agent, not a finding or a note: whether a review ran is not visible here, so nothing is recorded.
+if [ "$findings" -eq 0 ] && [ "$code_changed" = yes ]; then
+  echo "next: if this change has had no review yet, run /code-review medium $(git -C "$root" rev-parse --short "$base")...HEAD once before the pull or merge request"
+fi
 exit 0
