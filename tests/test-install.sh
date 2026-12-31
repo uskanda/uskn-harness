@@ -180,6 +180,16 @@ instructions_review_rule() {
   esac
 }
 
+# What the owner receives was run where it will be used, or says that it was not.
+instructions_hand_over_rule() {
+  line=$(grep 'hand over' "$ROOT/templates/user/instructions.md")
+  case $line in
+    *command*screen*integration*) ;;
+    *) echo "no rule for what is handed over: $line"; return 1 ;;
+  esac
+  grep -q 'say it is untested' "$ROOT/templates/user/instructions.md"
+}
+
 # What Claude Code does to the user settings when a plugin is installed: its own keys are added, and the keys move.
 plugin_rewrites_settings() {
   {
@@ -665,4 +675,5 @@ it "install は、版の一覧と違う版の道具を入れない" only_listed_
 it "共通の指示のひな形が2,000バイトを超えるとき、検査が失敗する" instructions_size_checked
 it "共通の指示は、verifyが通り残りが無いPRとMRを、draftでなくレビューできる状態で出させる" instructions_ready_rule
 it "共通の指示は、コードを変えたPRを出す前に、段階を決めた /code-review を1回かけさせる" instructions_review_rule
+it "共通の指示は、渡す前に、使われる場所で動かすか、試していないと書くよう求める" instructions_hand_over_rule
 finish
