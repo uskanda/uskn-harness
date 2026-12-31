@@ -272,7 +272,8 @@ EOF
   sh "$ROOT/scripts/check-names.sh" --list "$d/skill" >"$d/out"
   printf '%s\n' "domain another.co.jp" "domain real-site.dev" "npm @scope/tool" "npm fetcher" "npm other-tool" \
     "npm runner" "pypi pkg-four" "pypi pkg-one" "pypi pkg-three" "pypi pkg-two" | LC_ALL=C sort >"$d/want"
-  LC_ALL=C sort "$d/out" | diff "$d/want" -
+  LC_ALL=C sort "$d/out" >"$d/sorted"
+  diff "$d/want" "$d/sorted"
 }
 
 it "INV-04：版の一覧の各項目が、40桁のSHAか、版とチェックサムを持つ" entries_pinned
