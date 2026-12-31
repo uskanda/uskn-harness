@@ -124,7 +124,6 @@
         "~/.local/state",
         "~/Library/Preferences/.wrangler",
         "~/.gradle",
-        "~/.android",
         "/private/tmp/pnpm-store-operation-locks-501"
       ],
       "denyWrite": [
@@ -137,7 +136,9 @@
     "excludedCommands": [
       "git *", "gh *", "glab *", "docker *", "claude *",
       "uskn-harness *", "chezmoi *", "ssh *", "scp *",
-      "container build *", "container list *", "container ls *", "container logs *",
+      "container list *", "container ls *", "container logs *", "container exec *", "container build *",
+      "container image list *", "container image inspect *", "container image pull *",
+      "container system status *", "container system start *",
       "go get *", "go mod download *",
       "pnpm install *", "pnpm i *",
       "ps *", "pgrep *", "lsof *", "launchctl print *", "/usr/bin/log show *",
