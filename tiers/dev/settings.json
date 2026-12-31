@@ -6,6 +6,7 @@
       "WebFetch(domain:*)"
     ],
     "deny": [
+      "Read(~/.claude/.credentials.json)",
       "Edit(./.claude/settings.json)",
       "Edit(./.claude/settings.local.json)",
       "Edit(~/.claude/settings.json)",
@@ -42,6 +43,10 @@
         },
         {
           "path": "~/.docker/config.json",
+          "mode": "deny"
+        },
+        {
+          "path": "~/.claude/.credentials.json",
           "mode": "deny"
         }
       ]

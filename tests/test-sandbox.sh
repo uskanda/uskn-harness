@@ -334,6 +334,13 @@ dev_hides_package_credentials() {
   if credential_modes "$DEV" | grep -q '^~/.config/gh'; then echo "gh hidden in the common settings"; return 1; fi
 }
 
+# The sign-in file Claude Code keeps where it cannot use a keychain. The sandbox hides it by default, but not from the
+# file tools, and not in some sessions of the desktop app.
+dev_hides_claude_sign_in() {
+  json_has "$DEV" 'permissions.deny[]' 'Read(~/.claude/.credentials.json)'
+  credential_modes "$DEV" | grep -qxF '~/.claude/.credentials.json deny'
+}
+
 # An agent installing a skill from the public skills.sh listing: in December 2026 most of it was fake.
 skills_add_denied() {
   for s in $SHIPPED; do
@@ -379,6 +386,15 @@ host_model_has_effort() {
   for s in "$ROOT"/hosts/*/settings.json; do
     [ -n "$(json_values "$s" model)" ] || continue
     json_paths "$s" | grep -q '^modelSettings\.[^.]*\.effortLevel=' || { echo "no per-model effort: $s"; return 1; }
+  done
+}
+
+# The monthly survey reads the transcripts of the whole month before, so a host that sets how long they stay keeps
+# them for 60 days or more.
+hosts_keep_transcripts() {
+  for s in "$ROOT"/hosts/*/settings.json; do
+    days=$(json_values "$s" cleanupPeriodDays)
+    [ -z "$days" ] || [ "$days" -ge 60 ] || { echo "$s keeps transcripts for $days days"; return 1; }
   done
 }
 
@@ -450,11 +466,13 @@ it "untrusted の設定は、作業フォルダーの外の読み取りを拒否
 it "ブランチ保護が無いと答えたリポジトリに置くpre-pushのhookは、クラウドのセッションからの統合先のブランチへのpushを、コマンドの書き方によらず止める" unprotected_blocks_cloud_main_push
 it "ブランチ保護があると答えたリポジトリに置くpre-pushのhookと設定は、mainへのpushを止める仕組みを含まない" protected_has_no_main_guard
 it "dev の設定は、sandboxの中から npm と Docker の資格情報を読ませず、gh のトークンは読ませる" dev_hides_package_credentials
+it "dev の設定は、Claude Codeのサインインのファイルを、Readの道具にも、sandboxの中のコマンドにも読ませない" dev_hides_claude_sign_in
 it "配る設定のどれも、エージェントが skills.sh の一覧からスキルを入れるコマンドを拒否し、似た形の無害なコマンドは拒否しない" skills_add_denied
 it "端末の設定は、sandboxの外で動かすコマンドを、確認なしの許可の一覧に入れない" host_excluded_commands_not_allowed
 it "配る設定と端末の設定のどれも、sandboxの中からすべてのUnixソケットへの接続を許さない" no_all_unix_sockets
 it "ユーザー層に置く設定は、新しいモデルで無視される最上位の effortLevel を持たない" user_layer_effort_per_model
 it "モデルを選ぶ端末の設定は、そのモデルの effort を modelSettings で指定する" host_model_has_effort
+it "会話の記録の保存日数を決める端末の設定は、60日以上残す" hosts_keep_transcripts
 it "端末の設定は、ハーネスのプラグインを main の参照で追う" hosts_follow_main
 it "端末の設定は、固定したハーネスのmarketplaceだけを自動で更新し、ほかのmarketplaceを自動で更新しない" hosts_update_harness_alone
 it "git と gh をsandboxの外で動かす端末の設定は、sandboxの中から gh のトークンを読ませない" host_hides_gh_when_git_excluded
