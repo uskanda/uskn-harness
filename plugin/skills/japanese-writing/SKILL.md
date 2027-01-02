@@ -61,7 +61,7 @@ Write Japanese that a reader understands on the first pass and that a tool can c
 - Keep the text's facts: numbers, conditions, negations, and certainty. Keep its form (である or です・ます) unless asked.
   Compare the result with the original before you return it.
 - Add no fact, reason, or name that the source lacks. When two readings lead to different actions, ask.
-- To review a whole product's text or a set of documents, use the `japanese-audit` skill when it is available.
+- To review a whole product's text or a set of documents, use the `japanese-audit` skill.
 
 ## Checking
 

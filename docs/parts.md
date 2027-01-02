@@ -9,6 +9,7 @@
 | `plugin/skills/spec` | 所有者だけが決められる点を、モデルは決定の表にまとめずに実装を始める | eval: spec-decision-table | 外した評価で、決定の表の課題に悪化が無い |  |
 | `plugin/skills/ok` | 承認の合図を、モデルが自分で出してしまう | test: /ok のスキルは、モデルからは呼び出せない設定になっている | Claude Codeが、人だけが出せる承認を標準で持つ |  |
 | `plugin/skills/japanese-writing` | モデルの日本語の文書は、規則を渡さないとtextlintの検査を通らない | eval: japanese-writing | 外した評価で、文章の課題に悪化が無い |  |
+| `plugin/skills/japanese-audit` | モデルは、自分の書いた日本語を見直しても、定着した用語を避けた言い換えに気づかない | test: 日本語の監査のスキルは、日本語の文章のスキルの規則に合格し、用語の決まりがそろっている | 所有者が、どの端末でもこのスキルを使わなくなる |  |
 | `plugin/skills/english-writing` | モデルの英語の指示文は、規則を渡さないと長くなる | eval: english-writing | 外した評価で、文章の課題に悪化が無い | 残す |
 | `plugin/skills/agent-docs` | モデルは `AGENTS.md` に、守らせる取り決めと経緯を混ぜて書く | eval: agent-docs | 外した評価で、文書の課題に悪化が無い | 残す |
 | `plugin/skills/tdd` | モデルは、テストを先に赤で置かずに実装を書く | eval: tdd-red-first | 外した評価で、赤のコミットの課題に悪化が無い |  |
