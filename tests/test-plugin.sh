@@ -109,6 +109,31 @@ textlint_command_finds_node() {
   esac
 }
 
+# The Japanese skill keeps the field's own terms, katakana or not, and a revision keeps the text's facts and style.
+japanese_writing_keeps_terms() {
+  f="$PLUGIN/skills/japanese-writing/SKILL.md"
+  grep -qF "Use the term the field's readers already use" "$f"
+  grep -qF 'バックアップ, not 控え' "$f"
+  # The old rule, which put every ordinary word before every loanword.
+  fails grep -qF 'Prefer ordinary Japanese words to katakana loanwords when an ordinary word exists' "$f"
+  grep -qx '## Revising' "$f"
+  grep -qF 'numbers, conditions, negations, and certainty' "$f"
+}
+
+# Text that keeps です・ます has its own settings: they accept that form and report である, and the default does the reverse.
+textlint_settings_for_both_forms() {
+  d="$PLUGIN/skills/japanese-writing"
+  grep -qF '`textlintrc-desumasu.json`' "$d/SKILL.md"
+  w=$(mktemp -d "${TMPDIR:-/tmp}/textlint.XXXXXX")
+  printf '設定を保存します。\n' > "$w/desumasu.md"
+  printf '設定を保存するのは所有者である。\n' > "$w/dearu.md"
+  textlint --config "$d/textlintrc-desumasu.json" "$w/desumasu.md"
+  fails textlint --config "$d/textlintrc-desumasu.json" "$w/dearu.md"
+  textlint --config "$d/textlintrc.json" "$w/dearu.md"
+  fails textlint --config "$d/textlintrc.json" "$w/desumasu.md"
+  rm -rf "$w"
+}
+
 # A merge request opens ready for review; the draft option is for one that still has a question or planned work.
 gitlab_mr_ready_unless_work_remains() {
   f="$PLUGIN/skills/gitlab-mr/SKILL.md"
@@ -255,6 +280,8 @@ it "marketplaceの定義が、このリポジトリのプラグインを指し�
 it "プラグインが、18のスキルを含む" listed_skills
 it "スキルはどれも、名前と説明を持ち、500行以内である" skills_well_formed
 it "日本語の文章のスキルのtextlintのコマンドは、ユーザー層の道具のフォルダーを PATH の先頭に置く" textlint_command_finds_node
+it "日本語の文章のスキルは、定着した用語を和語に言い換えさせず、直すときに事実と文体を保たせる" japanese_writing_keeps_terms
+it "日本語の文章のスキルは、である調とです・ます調のそれぞれに、もう一方の文体を指摘するtextlintの設定を持つ" textlint_settings_for_both_forms
 it "GitLabのMRのスキルは、確認点か残りの作業があるときだけ、draftのオプションを付けさせる" gitlab_mr_ready_unless_work_remains
 it "MRとPRを作るスキルは、確認点か残りの作業があるときだけ、draftで出させる" mr_skills_draft_when_work_remains
 it "gitのスキルは、1つの単独のコマンドだけを使い、例外の cleanup-merged は例外であることを書く" git_skills_plain_commands
