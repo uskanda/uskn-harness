@@ -50,4 +50,5 @@ and tests, follow the code and tests and say so.
 
 ## Language
 
-`AGENTS.md`, skills, and code comments are English. README, ADRs, commit messages, and test names are Japanese.
+`AGENTS.md`, skills, and code comments are English, except `japanese-audit`, which is Japanese like its examples.
+README, ADRs, commit messages, and test names are Japanese.
