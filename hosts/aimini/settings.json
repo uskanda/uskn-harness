@@ -142,7 +142,7 @@
       "container system status *", "container system start *",
       "go get *", "go mod download *",
       "pnpm install *", "pnpm i *",
-      "ps *", "pgrep *", "lsof *", "launchctl print *", "/usr/bin/log show *",
+      "ps *", "pgrep *", "lsof *", "netstat *", "launchctl print *", "/usr/bin/log show *",
       "dig *", "ping *", "nc -z *", "route -n get *", "scutil --dns", "scutil --nwi",
       "/opt/homebrew/share/android-commandlinetools/emulator/emulator *"
     ]
