@@ -10,7 +10,7 @@
 PLUGIN="$ROOT/plugin"
 MANIFEST="$PLUGIN/.claude-plugin/plugin.json"
 MARKETPLACE="$ROOT/.claude-plugin/marketplace.json"
-SKILLS="spec ok japanese-writing english-writing agent-docs tdd ui gitlab-mr
+SKILLS="spec ok japanese-writing japanese-audit english-writing agent-docs tdd ui gitlab-mr
 switch-base sync-base rebase cleanup-merged release mr mr-main mr-qa merge-develop switch-develop-branch"
 # The git routines that read the repository's branch model, and the aliases that only name another skill.
 BRANCH_SKILLS="switch-base sync-base rebase cleanup-merged release mr mr-main mr-qa"
@@ -132,6 +132,16 @@ textlint_settings_for_both_forms() {
   textlint --config "$d/textlintrc.json" "$w/dearu.md"
   fails textlint --config "$d/textlintrc.json" "$w/desumasu.md"
   rm -rf "$w"
+}
+
+# The audit skill is written in Japanese, so it passes the settings of the writing skill. It leaves writing new text to
+# that skill, and the two agree that an established term stays.
+japanese_audit_follows_the_writing_skill() {
+  f="$PLUGIN/skills/japanese-audit/SKILL.md"
+  textlint --config "$PLUGIN/skills/japanese-writing/textlintrc.json" "$f"
+  grep -qF '`japanese-writing`' "$f"
+  grep -qF '| 控え | バックアップ' "$f"
+  grep -qF '`japanese-audit`' "$PLUGIN/skills/japanese-writing/SKILL.md"
 }
 
 # A merge request opens ready for review; the draft option is for one that still has a question or planned work.
@@ -277,11 +287,12 @@ it "INV-10：プラグインがhookを持たない" no_hooks
 it "INV-10：プラグインがmodを持たない" no_mods
 it "プラグインの定義が、Claude Codeの検証のコマンドを通る" validates
 it "marketplaceの定義が、このリポジトリのプラグインを指している" marketplace_points_here
-it "プラグインが、18のスキルを含む" listed_skills
+it "プラグインが、19のスキルを含む" listed_skills
 it "スキルはどれも、名前と説明を持ち、500行以内である" skills_well_formed
 it "日本語の文章のスキルのtextlintのコマンドは、ユーザー層の道具のフォルダーを PATH の先頭に置く" textlint_command_finds_node
 it "日本語の文章のスキルは、定着した用語を和語に言い換えさせず、直すときに事実と文体を保たせる" japanese_writing_keeps_terms
 it "日本語の文章のスキルは、である調とです・ます調のそれぞれに、もう一方の文体を指摘するtextlintの設定を持つ" textlint_settings_for_both_forms
+it "日本語の監査のスキルは、日本語の文章のスキルの規則に合格し、用語の決まりがそろっている" japanese_audit_follows_the_writing_skill
 it "GitLabのMRのスキルは、確認点か残りの作業があるときだけ、draftのオプションを付けさせる" gitlab_mr_ready_unless_work_remains
 it "MRとPRを作るスキルは、確認点か残りの作業があるときだけ、draftで出させる" mr_skills_draft_when_work_remains
 it "gitのスキルは、1つの単独のコマンドだけを使い、例外の cleanup-merged は例外であることを書く" git_skills_plain_commands
